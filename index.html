@@ -2,6 +2,7 @@
 
 
 
+
 <!DOCTYPE html>
 <html lang="de">
 <head>
@@ -5226,15 +5227,27 @@ const old=renderTeam;renderTeam=function(){old();const ids=new Set(abs.filter(a=
 let last='',busy=false;setInterval(async()=>{const l=accessLevel();$('hrAbs').hidden=l<0;$('hrFile').hidden=l<1;const key=l>=0?user.id+':'+l:'';if(key!==last){close();abs=[];last=key}if(l<0||busy)return;busy=true;try{const a=await rpc('mirage_absence_public');if(last===key){abs=a||[];renderTeam()}}catch(e){}finally{busy=false}},15000);setInterval(()=>{const l=accessLevel();$('hrAbs').hidden=l<0;$('hrFile').hidden=l<1;if(l<0&&mode)close()},500);
 })();
 </script>
+<style id="mirageHRGlass">
+#calendarApp #mirageHR{box-sizing:border-box;min-width:0;padding:clamp(16px,3vw,30px);color:#eaf6ff;color-scheme:dark}
+#mirageHR h2{font-size:24px;margin:0 0 24px;letter-spacing:.2px}
+#mirageHR h3{font-size:17px;margin:28px 0 12px;padding-bottom:10px;border-bottom:1px solid #458fb750;color:#c8efff}
+#mirageHR form{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;padding:22px;border:1px solid #458fb780;border-radius:16px;background:linear-gradient(145deg,#173e5866,#071a2bcc);margin:18px 0 26px;box-shadow:inset 0 1px 2px #b4eaff22}
+#mirageHR label{display:flex;flex-direction:column;gap:8px;min-width:0;font-size:13px;font-weight:600;color:#b9d8ed;margin:0}
+#calendarApp #mirageHR input:not([type=checkbox]),#calendarApp #mirageHR select,#calendarApp #mirageHR textarea{box-sizing:border-box;width:100%;min-width:0;max-width:100%;padding:12px 14px;min-height:46px;border:1px solid #4789af;border-radius:10px;background-color:#091c2e;color:#eef8ff;font:inherit;outline:none;color-scheme:dark}
+#calendarApp #mirageHR input:focus,#calendarApp #mirageHR select:focus,#calendarApp #mirageHR textarea:focus{border-color:#53d9ff;box-shadow:0 0 0 3px #36caff22}
+#mirageHR textarea{min-height:125px;resize:vertical}
+#mirageHR form label:has(textarea),#mirageHR form button[type=submit]{grid-column:1/-1}
+#mirageHR form button[type=submit]{justify-self:start;width:auto;min-width:min(100%,240px);padding:13px 22px;font-weight:700;border-radius:11px}
+#mirageHR > label{max-width:620px;margin:16px 0}
+#mirageHR .hrrow{padding:18px 20px;margin:12px 0;border-radius:14px;line-height:1.55}
+#mirageHR .hrrow strong{color:#e8f7ff;font-size:15px}
+#mirageHR .hrrow p{margin:8px 0;color:#c5deef}
+#mirageHR .hrrow small{display:block;color:#9ebed5;margin:10px 0}
+#mirageHR .hrrow button{width:auto;padding:9px 16px;border-radius:9px}
+@media(max-width:700px){#mirageHR form{grid-template-columns:minmax(0,1fr);padding:14px}#mirageHR form button[type=submit]{width:100%}}
+</style>
 </body>
 </html>
-
-
-
-
-
-
-
 
 
 
