@@ -5261,8 +5261,109 @@ let last='',busy=false;setInterval(async()=>{const l=accessLevel();$('hrAbs').hi
 #calendarApp #mirageHR .hr-absence-card button.hr-edit{background:#153552;color:#93c5fd;border:1px solid #528ed0}
 #calendarApp #mirageHR .hr-absence-card button:is(.hr-approve,.hr-reject,.hr-delete,.hr-edit):hover{filter:brightness(1.25)}
 </style>
+<style>
+#mirageTickets[hidden],#ticketNav[hidden]{display:none!important}#mirageTickets{padding:24px;color-scheme:dark}#mirageTickets .tkcard{padding:18px;margin:12px 0;border:1px solid #458fb780;border-radius:14px;background:linear-gradient(145deg,#173e5866,#071a2bcc);overflow-wrap:anywhere}#mirageTickets label{display:grid;gap:6px;margin:10px 0;color:#b9d8ed}#mirageTickets input,#mirageTickets select,#mirageTickets textarea{width:100%;box-sizing:border-box;background:#091c2e;color:#eef8ff;border:1px solid #4789af;border-radius:10px;padding:12px;font:inherit}#mirageTickets textarea{min-height:110px;resize:vertical}#mirageTickets button{margin:5px;padding:9px 14px;border:1px solid currentColor;border-radius:9px;background:#153552;color:#93c5fd}#mirageTickets .tkbadge{display:inline-block;border:1px solid currentColor;border-radius:20px;padding:4px 10px;margin:6px}#mirageTickets p{white-space:pre-wrap}#mirageTickets .tkgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+</style><script>
+(()=>{const app=$('calendarApp'),nav=$('mirageSidebar').querySelector('nav'),panel=document.createElement('section');panel.id='mirageTickets';panel.className='panel';panel.hidden=true;app.append(panel);let active=false,seq=0,uid=null,selected=null,filter='',query='';const labels={2:'Team-Verwaltung',3:'Serverleitung',4:'Projektleitung',5:'Eigentümer'},colors={'Offen':'#fbbf24','In Bearbeitung':'#60a5fa','Warten auf Antwort':'#fb923c','Geschlossen':'#4ade80','Abgelehnt':'#f87171','Niedrig':'#60a5fa','Normal':'#4ade80','Hoch':'#fbbf24','Dringend':'#f87171'};const statuses=Object.keys(colors).slice(0,5);
+function el(tag,text,p){const n=document.createElement(tag);if(text!=null)n.textContent=text;if(p)p.append(n);return n}function btn(p,t,fn,c){const b=el('button',t,p);b.type='button';if(c)b.style.color=c;b.onclick=fn;return b}function field(p,t,kind,opts){const l=el('label',t,p),n=el(kind,null,l);if(opts)for(const [v,s] of opts){el('option',s,n).value=v}return n}function badge(p,t){const n=el('span',t,p);n.className='tkbadge';n.style.color=colors[t]||'#93c5fd'}function card(p){const n=el('div',null,p);n.className='tkcard';return n}function name(id){return id===user?.id?(alias||'Du'):(roster.find(r=>r.user_id===id)?.alias||'Teammitglied '+id.slice(0,8))}async function rpc(n,a={}){const {data,error}=await db.rpc(n,a);if(error)throw error;return data}async function action(a,id,data={}){const token=seq;try{const k=await rpc('mirage_ticket_action',{p_action:a,p_id:id,p_data:data});if(active&&seq===token){selected=a==='delete'?null:k;await render('Änderung gespeichert.')}}catch(e){if(active&&seq===token)feedback(e.message,true)}}function feedback(t,err=false){let n=panel.querySelector('.tkfeedback');if(!n){n=el('p',null);n.className='tkfeedback';panel.prepend(n)}n.textContent=t;n.style.color=err?'#f87171':'#4ade80'}
+const b=btn(nav,'Ticketsystem',()=>{if(accessLevel()<1)return;active=true;uid=user.id;selected=null;render()});b.id='ticketNav';b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 5h18v5a2 2 0 0 0 0 4v5H3v-5a2 2 0 0 0 0-4z"/></svg><span>Ticketsystem</span>';b.hidden=true;function close(){active=false;seq++;panel.hidden=true;panel.replaceChildren();selected=null}nav.addEventListener('click',e=>{const x=e.target.closest('button');if(x&&x!==b)close()},true);$('mirageDashboardLink')?.addEventListener('click',close);
+async function render(msg=''){if(!active||accessLevel()<1)return;const token=++seq;for(const id of ['mirageCalendarContent','mirageProtocolCenter','adminPanel','logsPanel','systemPanel','mirageHR'])if($(id))$(id).style.display='none';for(const n of nav.querySelectorAll('button'))n.removeAttribute('aria-current');b.setAttribute('aria-current','page');panel.hidden=false;panel.style.display='block';panel.replaceChildren();el('h2','Mirage Ticketsystem',panel);el('p','Lade Tickets …',panel);try{const level=await rpc('mirage_access_level');if(level<1)throw Error('Keine Berechtigung');const {data,error}=await db.from('mirage_tickets').select('*').order('created_at',{ascending:false});if(error)throw error;if(token!==seq||!active)return;panel.lastChild.remove();const tickets=data||[];if(msg)feedback(msg);if(selected){const t=tickets.find(x=>x.id===selected);if(!t){selected=null;return render()}btn(panel,'← Übersicht',()=>{selected=null;render()});const c=card(panel);el('h3','#'+t.number+' · '+t.subject,c);el('p',name(t.creator)+' · '+labels[t.destination]+' · '+t.category,c);badge(c,t.status);badge(c,t.priority);if(t.assignee)el('p','Bearbeiter: '+name(t.assignee),c);const r=await db.from('mirage_ticket_messages').select('*').eq('ticket_id',t.id).order('created_at');if(r.error)throw r.error;if(token!==seq)return;for(const m of r.data||[]){const x=card(panel);el('strong',name(m.author),x);if(m.internal)badge(x,'Vertraulich');el('p',m.body,x);el('small',new Date(m.created_at).toLocaleString('de-DE'),x)}if(!['Geschlossen','Abgelehnt'].includes(t.status)){const f=card(panel),body=field(f,'Antwort','textarea');body.maxLength=10000;const internal=level>=t.destination?field(f,'Sichtbarkeit','select',[['false','Für Ersteller sichtbar'],['true','Interne Notiz']]):null;btn(f,'Antwort senden',()=>{if(body.value.trim())action('reply',t.id,{body:body.value,internal:internal?.value==='true'})})}if(level>=t.destination){const f=card(panel);btn(f,'Übernehmen',()=>action('take',t.id));for(const s of statuses)if(s!==t.status)btn(f,s,()=>action('status',t.id,{status:s}),colors[s]);if(t.destination<5){const d=field(f,'Weiterleiten an','select',Object.entries(labels).filter(([k])=>+k>t.destination));btn(f,'Weiterleiten',()=>{if(confirm('Ticket weiterleiten?'))action('forward',t.id,{destination:+d.value})},'#fbbf24')}if(level===5)btn(f,'Endgültig löschen',()=>{if(confirm('Ticket endgültig löschen?'))action('delete',t.id)},'#f87171')}return}
+const f=card(panel);el('h3','Neues Ticket',f);const g=el('div',null,f);g.className='tkgrid';const d=field(g,'Empfänger','select',Object.entries(labels)),cat=field(g,'Kategorie','select',['Allgemeine Anfrage','Beschwerde','Teaminterne Angelegenheit','Technisches Problem','Personalangelegenheit','Verbesserungsvorschlag','Sonstiges'].map(x=>[x,x])),pr=field(g,'Priorität','select',['Niedrig','Normal','Hoch','Dringend'].map(x=>[x,x]));pr.value='Normal';const sub=field(f,'Betreff','input'),body=field(f,'Beschreibung','textarea');sub.maxLength=200;body.maxLength=10000;btn(f,'Ticket erstellen',()=>{if(sub.value.trim()&&body.value.trim())action('create',null,{destination:+d.value,category:cat.value,priority:pr.value,subject:sub.value,body:body.value});else feedback('Betreff und Beschreibung erforderlich.',true)},'#4ade80');const g2=el('div',null,panel);g2.className='tkgrid';for(const s of statuses){const x=card(g2);badge(x,s);el('h2',String(tickets.filter(t=>t.status===s).length),x)}const search=field(panel,'Suche','input'),fs=field(panel,'Status','select',[['','Alle'],...statuses.map(s=>[s,s])]);search.value=query;fs.value=filter;const list=el('div',null,panel);function draw(){list.replaceChildren();for(const t of tickets.filter(t=>(!filter||t.status===filter)&&('#'+t.number+' '+t.subject+' '+name(t.creator)).toLowerCase().includes(query.toLowerCase()))){const c=card(list);el('h3','#'+t.number+' · '+t.subject,c);el('p',name(t.creator)+' · '+labels[t.destination],c);badge(c,t.status);badge(c,t.priority);btn(c,'Ticket öffnen',()=>{selected=t.id;render()})}}search.oninput=()=>{query=search.value;draw()};fs.onchange=()=>{filter=fs.value;draw()};draw();}catch(e){if(token===seq){feedback(e.message,true);btn(panel,'Erneut laden',()=>render())}}}
+setInterval(()=>{const l=accessLevel();b.hidden=l<1;if(active&&(l<1||uid!==user?.id))close()},700);
+})();</script>
+
 </body>
 </html>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
