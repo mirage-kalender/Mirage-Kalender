@@ -1,6 +1,7 @@
 
 
 
+
 <!DOCTYPE html>
 <html lang="de">
 <head>
@@ -494,16 +495,12 @@ function activeBan(x){
     (x?.banned_until&&new Date(x.banned_until).getTime()>Date.now()));
 }
 
-function canEdit(){
-  const currentRole=String(role||'').trim().toLowerCase();
-  return approved===true&&!activeBan(ban)&&
-    (currentRole==='administrator'||currentRole==='projektleitung');
-}
+function accessLevel(){if(!user||!approved||activeBan(ban))return -1;if(owner)return 5;const ranks={zuschauer:0,administrator:1,team_verwaltung:2,serverleitung:3,projektleitung:4};return Math.max(ranks[role]??0,...(ban?.extra_roles||[]).map(r=>ranks[r]??0));}
+function canEdit(){return accessLevel()>=1;}
+function canSystem(){return accessLevel()>=3;}
+function canPL(){return accessLevel()>=4;}
 
-function canManage(){
-  return approved===true&&!activeBan(ban)&&
-    String(role||'').trim().toLowerCase()==='projektleitung';
-}
+function canManage(){return accessLevel()>=2;}
 
 /* ERSTELLERINFORMATIONEN */
 
@@ -859,7 +856,7 @@ setInterval(()=>{
 
 async function getPermissions(){
   const {data,error}=await db.from('mirage_user_roles')
-    .select('role,approved,alias,banned_permanently,banned_until')
+    .select('role,approved,alias,banned_permanently,banned_until,extra_roles')
     .eq('user_id',user.id)
     .maybeSingle();
 
@@ -928,7 +925,7 @@ async function checkPermissions(){
   checking=true;
 
   try{
-    const oldRole=role;
+    const oldRole=accessLevel();
     const wasHidden=$('calendarApp').style.display==='none';
 
     const p=await getPermissions();
@@ -957,7 +954,7 @@ async function checkPermissions(){
       await loadEvents();
       subscribeEvents();
       renderCalendar();
-    }else if(oldRole!==role){
+    }else if(oldRole!==accessLevel()){
       renderCalendar();
     }
 
@@ -1921,10 +1918,10 @@ async function loadAdminUsers(){
 
     const selected=multiMap.get(entry.user_id)||[entry.role||'zuschauer'];
     const choices=document.createElement('div');choices.className='multiChoices';
-    const locked=own||entry.user_id===user.id;
+    const locked=own||entry.user_id===user.id||(!owner&&selected.includes('projektleitung'));
     for(const [key,[label,color]] of Object.entries(multiLabels)){
       if(key==='eigentuemer')continue;
-      const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.value=key;c.checked=selected.includes(key);c.disabled=locked;l.style.color=color;l.append(c,document.createTextNode(label));choices.append(l);
+      const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.value=key;c.checked=selected.includes(key);c.disabled=locked||(!owner&&key==='projektleitung');l.style.color=color;l.append(c,document.createTextNode(label));choices.append(l);
     }
     roleLabel.textContent='Rollen (Mehrfachauswahl)';
     roleField.append(roleLabel,multiBadges(own?['eigentuemer']:selected,!own&&banned),choices);
@@ -1937,7 +1934,7 @@ async function loadAdminUsers(){
     saveAlias.className='primary';
     saveAlias.textContent='Alias speichern';
 
-    if(own&&!isOwner()){
+    if(locked&&!(own&&owner)){
       aliasInput.disabled=true;
       saveAlias.disabled=true;
     }
@@ -2028,7 +2025,7 @@ async function loadAdminUsers(){
       actions.append(approvalButton);
 
       const banButton=document.createElement('button');
-      banButton.className=banned?'':'danger';
+      banButton.className=banned?'':'danger';banButton.disabled=locked;
 
       banButton.textContent=banned?
         '🔓 Bann aufheben':
@@ -2038,7 +2035,7 @@ async function loadAdminUsers(){
         if(banned){
           if(!confirm('Bann aufheben?'))return;
 
-          const {error}=await db.rpc('mirage_admin_set_ban',{
+          const {error}=await db.rpc('mirage_rights_ban',{
             p_user_id:entry.user_id,
             p_ban_type:'unban',
             p_days:null
@@ -2118,7 +2115,7 @@ $('banConfirm').onclick=async()=>{
     return;
   }
 
-  const {error}=await db.rpc('mirage_admin_set_ban',{
+  const {error}=await db.rpc('mirage_rights_ban',{
     p_user_id:banTargetUser.user_id,
     p_ban_type:type,
     p_days:type==='temporary'?days:null
@@ -2690,7 +2687,7 @@ init();
 
   function updateMaintenanceDisplay() {
     systemBtn.style.display =
-      maintenanceOwner() &&
+      canSystem() &&
       !maintenanceBlocked() &&
       document.getElementById('calendarApp')
         .style.display !== 'none'
@@ -2832,7 +2829,7 @@ init();
   };
 
   systemBtn.onclick = () => {
-    if (!maintenanceOwner()) return;
+    if (!canSystem()) return;
 
     document.getElementById(
       'adminPanel'
@@ -3157,12 +3154,7 @@ init();
 
   const el = id => document.getElementById(id);
 
-  function isSystemOwner() {
-    return typeof owner !== 'undefined'
-      && owner === true
-      && typeof isOwner === 'function'
-      && isOwner();
-  }
+  function isSystemOwner(){return canPL();}
 
   function showMessage(message, error = false) {
     const target = el('mirageExtraMessage');
@@ -3396,7 +3388,7 @@ init();
     };
 
   async function loadStats() {
-    if (!isSystemOwner() || !db) return;
+    if (!canSystem() || !db) return;
 
     el('mirageStatsReload').disabled = true;
 
@@ -3470,7 +3462,7 @@ init();
   el('systemBtn').addEventListener(
     'click',
     async () => {
-      if (!isSystemOwner()) return;
+      if (!canSystem()) return;
 
       await loadConfig();
       await loadStats();
@@ -4161,18 +4153,7 @@ card.append(
 
   const get = id => document.getElementById(id);
 
-  function hasSecurityAccess() {
-    return (
-      typeof owner !== 'undefined' &&
-      owner === true &&
-      typeof isOwner === 'function' &&
-      isOwner() &&
-      typeof approved !== 'undefined' &&
-      approved === true &&
-      typeof activeBan === 'function' &&
-      !activeBan(ban)
-    );
-  }
+  function hasSecurityAccess(){return canSystem();}
 
   async function loadSecurity() {
     if (!hasSecurityAccess()) {
@@ -4344,6 +4325,7 @@ card.append(
     button.addEventListener('click',()=>activate(id));
   }
   function activate(id){
+    if(!canSystem()||(id==='maintenance'&&!owner)||(['announcements','registration'].includes(id)&&!canPL()))return;
     for(const key of Object.keys(pages)){
       pages[key].classList.toggle('active',key===id);
       buttons[key].classList.toggle('active',key===id);
@@ -4383,7 +4365,7 @@ card.append(
     parent.append(item);
   };
   async function refreshDashboard(){
-    if(!owner||!db||loading)return;
+    if(!canSystem()||!db||loading)return;
     loading=true;
     try{
       // Bestehende Statistikfunktion, keine neue RPC nötig.
@@ -4413,9 +4395,9 @@ card.append(
   const head=panel.querySelector('.modalhead');
   if(head)head.insertAdjacentElement('afterend',layout);else panel.prepend(layout);
   const systemButton=document.getElementById('systemBtn');
-  systemButton?.addEventListener('click',()=>{if(owner)activate('dashboard')});
+  systemButton?.addEventListener('click',()=>{if(canSystem())activate('dashboard')});
   setInterval(()=>{
-    if(owner&&pages.dashboard.classList.contains('active')&&panel.style.display!=='none')refreshDashboard();
+    if(canSystem()&&pages.dashboard.classList.contains('active')&&panel.style.display!=='none')refreshDashboard();
   },30000);
   activate('dashboard');
 })();
@@ -4488,7 +4470,7 @@ card.append(
     more.style.display=hasMore?'inline-block':'none';
   }
   async function load(reset=true){
-    if(busy||!owner||!db)return;
+    if(busy||!canSystem()||!db)return;
     busy=true;refresh.disabled=true;more.disabled=true;
     status.textContent='Terminverlauf wird geladen …';
     try{
@@ -4506,7 +4488,7 @@ card.append(
     finally{busy=false;refresh.disabled=false;more.disabled=false}
   }
   button.addEventListener('click',()=>{
-    if(!owner)return;
+    if(!canSystem())return;
     nav.querySelectorAll('.mirage-control-tab').forEach(x=>{x.classList.remove('active');x.setAttribute('aria-current','false')});
     content.querySelectorAll('.mirage-control-page').forEach(x=>x.classList.remove('active'));
     button.classList.add('active');button.setAttribute('aria-current','page');page.classList.add('active');
@@ -4578,7 +4560,7 @@ card.append(
     }
   }
   async function load(){
-    if(busy||!owner||!db)return;
+    if(busy||!canSystem()||!db)return;
     busy=true;refresh.disabled=true;
     try{
       const {data,error}=await db.from('mirage_audit_logs')
@@ -4591,7 +4573,7 @@ card.append(
     finally{busy=false;refresh.disabled=false}
   }
   button.addEventListener('click',()=>{
-    if(!owner)return;
+    if(!canSystem())return;
     nav.querySelectorAll('.mirage-control-tab').forEach(x=>{x.classList.remove('active');x.setAttribute('aria-current','false')});
     content.querySelectorAll('.mirage-control-page').forEach(x=>x.classList.remove('active'));
     button.classList.add('active');button.setAttribute('aria-current','page');page.classList.add('active');load();
@@ -4599,7 +4581,7 @@ card.append(
   nav.addEventListener('click',e=>{const target=e.target.closest('.mirage-control-tab');if(target&&target!==button){button.classList.remove('active');page.classList.remove('active')}});
   refresh.addEventListener('click',load);
   readAll.addEventListener('click',()=>{const s=readSet();items.forEach(x=>s.add(String(x.id)));saveSet(s);render()});
-  setInterval(()=>{if(owner&&document.getElementById('systemPanel')?.style.display!=='none')load()},30000);
+  setInterval(()=>{if(canSystem()&&document.getElementById('systemPanel')?.style.display!=='none')load()},30000);
 })();
 </script>
 <!-- ENDE MIRAGE BENACHRICHTIGUNGSCENTER V1 -->
@@ -4677,7 +4659,7 @@ card.append(
     await refresh();
   };
   options.forEach(button=>button.addEventListener('click',async()=>{
-    if(saving||!activeEvent||!user)return;
+    if(saving||!activeEvent||!canEdit())return;
     saving=true;options.forEach(x=>x.disabled=true);
     try{
       const {error}=await db.from('mirage_event_rsvps').upsert({event_id:String(activeEvent.id),user_id:user.id,response:button.dataset.rsvp},{onConflict:'event_id,user_id'});
@@ -4919,7 +4901,7 @@ card.append(
 (function(){
  'use strict';
  const el=id=>document.getElementById(id);
- const allowed=()=>!!(user&&approved&&!activeBan(ban));
+ const allowed=()=>canEdit();
  const editor=()=>allowed()&&canEdit();
  const leader=()=>allowed()&&canManage();
  let protocols=[],items=[],active='calendar',loading=false;
@@ -5093,7 +5075,7 @@ function active(id){for(const b of nav.querySelectorAll('button')){if(b.id===id)
 function closePanels(){for(const id of panels)if($(id))$(id).style.display='none'}
 function show(which){if(!user||!approved||activeBan(ban))return;mode=which;closePanels();calendarClick();app.classList.toggle('mirage-dashboard',which==='dashboard');active(which==='dashboard'?'mirageDashboardBtn':'mirageTabCalendar');if(heading)heading.querySelector('h1').textContent=which==='dashboard'?'Wochenübersicht':'Kalender';renderCalendar();update();window.scrollTo(0,0)}
 dash.onclick=()=>show('dashboard');$('mirageTabCalendar').onclick=()=>show('calendar');link.onclick=()=>show('calendar');$('mirageTabProtocols').onclick=()=>{mode='protocols';closePanels();protocolClick();active('mirageTabProtocols')};
-for(const [id,target] of [['adminBtn','adminPanel'],['logsBtn','logsPanel'],['systemBtn','systemPanel']]){const b=$(id);if(!b)continue;b.addEventListener('click',()=>{if(!canManage()||(id==='systemBtn'&&!owner))return;mode=id;content.style.display='none';$('mirageProtocolCenter').style.display='none';for(const p of panels)if(p!==target&&$(p))$(p).style.display='none';active(id)})}
+for(const [id,target] of [['adminBtn','adminPanel'],['logsBtn','logsPanel'],['systemBtn','systemPanel']]){const b=$(id);if(!b)continue;b.addEventListener('click',()=>{if(!canManage()||(id==='systemBtn'&&!canSystem()))return;mode=id;content.style.display='none';$('mirageProtocolCenter').style.display='none';for(const p of panels)if(p!==target&&$(p))$(p).style.display='none';active(id)})}
 for(const id of ['adminClose','logsClose','systemClose'])$(id)?.addEventListener('click',()=>show('dashboard'));
 let detailVersion=0;
 function details(ev){
@@ -5111,8 +5093,8 @@ function details(ev){
  const button=(parent,label,fn,cls)=>{const b=node('button',label,cls);b.type='button';b.onclick=fn;parent.append(b);return b};
  const own=node('div',null,'mirage-detail-own');participants.append(node('h3','Deine Teilnahme','mirage-own-title'),own);const message=node('p',null,'small');participants.append(message);
  let busy=false;
- async function refresh(){if(version!==detailVersion||!user||!approved||activeBan(ban))return;const uid=user.id;const {data,error}=await db.from('mirage_event_rsvps').select('user_id,response').eq('event_id',String(ev.id));if(version!==detailVersion||user?.id!==uid||!approved||activeBan(ban))return;if(error){message.textContent='Teilnehmer konnten nicht geladen werden: '+error.message;return}const rows=data||[];list.replaceChildren();participants.querySelector('h2').textContent='Teilnehmer ('+rows.length+')';const labels={yes:'Zugesagt',maybe:'Vielleicht',no:'Abgesagt'};for(const r of rows){const name=creatorName(r.user_id);const line=node('div',null,'mirage-detail-person');const initials=name.split(/\s+/).map(x=>x[0]).slice(0,2).join('').toUpperCase();line.append(node('span',initials,'avatar'),node('span',name),node('span',labels[r.response]||'Unbekannt','mirage-response '+r.response));list.append(line)}if(!rows.length)list.append(node('p','Keine sichtbaren Rückmeldungen.','small'));const current=rows.find(r=>r.user_id===uid)?.response;for(const b of own.querySelectorAll('button')){b.classList.toggle('selected',!!current&&b.dataset.response===current);b.disabled=busy||(b.dataset.response==='withdraw'&&!current)}message.textContent=current?'Deine Antwort: '+labels[current]:'Deine Antwort steht aus.'}
- for(const [value,label] of [['yes','✓  Zusagen'],['maybe','◷  Vielleicht'],['no','✕  Absagen'],['withdraw','↶  Teilnahme widerrufen']]){const b=button(own,label,async()=>{if(busy||version!==detailVersion||!user||!approved||activeBan(ban))return;if(value==='withdraw'&&!confirm('Möchtest du deine Rückmeldung wirklich widerrufen?'))return;busy=true;for(const x of own.children)x.disabled=true;try{const {error}=value==='withdraw'?await db.from('mirage_event_rsvps').delete().eq('event_id',String(ev.id)).eq('user_id',user.id).select('user_id').single():await db.from('mirage_event_rsvps').upsert({event_id:String(ev.id),user_id:user.id,response:value},{onConflict:'event_id,user_id'});if(error)throw error;await refresh();window.mirageRefreshAttendance?.()}catch(e){message.textContent='Speichern fehlgeschlagen: '+e.message}finally{busy=false;for(const x of own.children)x.disabled=false;const feedback=message.textContent;await refresh();if(feedback.startsWith('Speichern fehlgeschlagen'))message.textContent=feedback}});b.dataset.response=value}
+ async function refresh(){if(version!==detailVersion||!user||!approved||activeBan(ban))return;const uid=user.id;const {data,error}=await db.from('mirage_event_rsvps').select('user_id,response').eq('event_id',String(ev.id));if(version!==detailVersion||user?.id!==uid||!approved||activeBan(ban))return;if(error){message.textContent='Teilnehmer konnten nicht geladen werden: '+error.message;return}const rows=data||[];list.replaceChildren();participants.querySelector('h2').textContent='Teilnehmer ('+rows.length+')';const labels={yes:'Zugesagt',maybe:'Vielleicht',no:'Abgesagt'};for(const r of rows){const name=creatorName(r.user_id);const line=node('div',null,'mirage-detail-person');const initials=name.split(/\s+/).map(x=>x[0]).slice(0,2).join('').toUpperCase();line.append(node('span',initials,'avatar'),node('span',name),node('span',labels[r.response]||'Unbekannt','mirage-response '+r.response));list.append(line)}if(!rows.length)list.append(node('p','Keine sichtbaren Rückmeldungen.','small'));const current=rows.find(r=>r.user_id===uid)?.response;for(const b of own.querySelectorAll('button')){b.classList.toggle('selected',!!current&&b.dataset.response===current);b.disabled=!canEdit()||busy||(b.dataset.response==='withdraw'&&!current)}message.textContent=current?'Deine Antwort: '+labels[current]:'Deine Antwort steht aus.'}
+ for(const [value,label] of [['yes','✓  Zusagen'],['maybe','◷  Vielleicht'],['no','✕  Absagen'],['withdraw','↶  Teilnahme widerrufen']]){const b=button(own,label,async()=>{if(busy||version!==detailVersion||!canEdit())return;if(value==='withdraw'&&!confirm('Möchtest du deine Rückmeldung wirklich widerrufen?'))return;busy=true;for(const x of own.children)x.disabled=true;try{const {error}=value==='withdraw'?await db.from('mirage_event_rsvps').delete().eq('event_id',String(ev.id)).eq('user_id',user.id).select('user_id').single():await db.from('mirage_event_rsvps').upsert({event_id:String(ev.id),user_id:user.id,response:value},{onConflict:'event_id,user_id'});if(error)throw error;await refresh();window.mirageRefreshAttendance?.()}catch(e){message.textContent='Speichern fehlgeschlagen: '+e.message}finally{busy=false;for(const x of own.children)x.disabled=false;const feedback=message.textContent;await refresh();if(feedback.startsWith('Speichern fehlgeschlagen'))message.textContent=feedback}});b.dataset.response=value}
  if(canEdit()){button(actions,'✎  Termin bearbeiten',()=>{if(canEdit())openEvent(ev)});button(actions,'▣  Termin löschen',()=>{if(canEdit()){openEvent(ev);$('eventDelete').click()}},'danger');button(actions,'▤  Protokoll erstellen / bearbeiten',()=>{if(canEdit())window.mirageOpenProtocolForEvent(ev)})}
  button(actions,'Teilnehmerübersicht öffnen',()=>mirageOpenRsvp(ev));
  refresh();detail.refreshParticipants=refresh;
@@ -5214,8 +5196,50 @@ setInterval(()=>{if(!user||!approved||activeBan(ban)||app.style.display==='none'
 </style>
 <style>.multiBadges{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.multiBadges span{font-size:10px;border:1px solid currentColor;border-radius:6px;padding:2px 6px;background:#0b1c32aa}.multiChoices{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.multiChoices label{display:flex;align-items:center;gap:5px;border:1px solid #365477;border-radius:8px;padding:6px;background:#142b4655}.adminrow .multiChoices input{width:auto;accent-color:#3485ec}</style>
 <style>.multiBadges .mirageBanBadge{display:inline-flex;align-items:center;gap:5px;color:#ff5369;background:#ff263e18;border-color:#ff5369;font-weight:800;animation:mirageBanGlow 2.8s ease-in-out infinite}@keyframes mirageBanGlow{50%{box-shadow:0 0 9px #ff263e88}}@media(prefers-reduced-motion:reduce){.multiBadges .mirageBanBadge{animation:none}}</style>
+<style>.mirage-readonly .mirage-detail-own,.mirage-readonly .mirage-rsvp-options{display:none!important}</style><script>
+(()=>{const original=showCalendar;showCalendar=function(...a){const result=original(...a);syncRights();return result};function syncRights(){document.body.classList.toggle('mirage-readonly',!canEdit());$('mirageTabProtocols').style.display=canEdit()?'':'none';const nav=$('mirageControlNav');if(nav){const ids=['dashboard','security','maintenance','announcements','registration','history','notifications'];Array.from(nav.children).forEach((b,i)=>{const id=ids[i];const ok=canSystem()&&(id!=='maintenance'||owner)&&(!['announcements','registration'].includes(id)||canPL());b.style.display=ok?'':'none';if(!ok&&b.classList.contains('active')){b.classList.remove('active');$('miragePage_'+id)?.classList.remove('active')}})}if(!canSystem())$('systemPanel').style.display='none';if(!canEdit()&&$('mirageProtocolCenter').style.display==='block')$('mirageTabCalendar').click();}setInterval(syncRights,1000);})();
+</script>
 </body>
 </html>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
