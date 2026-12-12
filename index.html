@@ -1,3 +1,8 @@
+
+
+
+
+
 <!DOCTYPE html>
 <html lang="de">
 <head>
@@ -679,6 +684,10 @@ function statusFor(id){
   return connectedIds().get(id)||'offline';
 }
 
+const multiLabels={eigentuemer:['Eigentümer','#eab308'],projektleitung:['Projektleitung','#ef4444'],serverleitung:['Serverleitung','#22c55e'],team_verwaltung:['Team-Verwaltung','#fb923c'],administrator:['Administrator','#60a5fa'],zuschauer:['Zuschauer','#9ca3af']};
+let multiMap=new Map();
+async function multiLoad(){const {data,error}=await db.rpc('mirage_multi_list');if(error)throw error;multiMap=new Map((data||[]).map(r=>[r.user_id,r.roles]));}
+function multiBadges(roles){const el=document.createElement('div');el.className='multiBadges';for(const r of Object.keys(multiLabels)){if(!roles.includes(r))continue;const b=document.createElement('span');b.textContent=multiLabels[r][0];b.style.color=multiLabels[r][1];el.append(b);}return el;}
 function renderTeam(){
   const target=$('teamList');
   target.replaceChildren();
@@ -726,7 +735,7 @@ function renderTeam(){
       )
     );
 
-    info.append(name,state);
+    info.append(name,state,multiBadges(multiMap.get(entry.user_id)||[]));
     card.append(avatar,info);
     target.append(card);
   }
@@ -764,6 +773,7 @@ async function loadRoster(){
   }
 
   roster=data||[];
+  try{await multiLoad();}catch(e){console.warn(e);multiMap.clear();}
   renderTeam();
 }
 
@@ -1849,6 +1859,7 @@ async function loadAdminUsers(){
     return;
   }
 
+  try{await multiLoad();}catch(e){target.textContent="Rollen konnten nicht geladen werden: "+e.message;return;}
   target.replaceChildren();
 
   for(const entry of data||[]){
@@ -1912,23 +1923,15 @@ async function loadAdminUsers(){
     const roleLabel=document.createElement('label');
     roleLabel.textContent='Rang / Berechtigung';
 
-    const select=document.createElement('select');
-
-    for(const [value,label] of [
-      ['zuschauer','Zuschauer'],
-      ['administrator','Administrator'],
-      ['projektleitung','Projektleitung']
-    ]){
-      const option=document.createElement('option');
-      option.value=value;
-      option.textContent=label;
-      select.append(option);
+    const selected=multiMap.get(entry.user_id)||[entry.role||'zuschauer'];
+    const choices=document.createElement('div');choices.className='multiChoices';
+    const locked=own||entry.user_id===user.id;
+    for(const [key,[label,color]] of Object.entries(multiLabels)){
+      if(key==='eigentuemer')continue;
+      const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.value=key;c.checked=selected.includes(key);c.disabled=locked;l.style.color=color;l.append(c,document.createTextNode(label));choices.append(l);
     }
-
-    select.value=entry.role||'zuschauer';
-    select.disabled=own;
-
-    roleField.append(roleLabel,select);
+    roleLabel.textContent='Rollen (Mehrfachauswahl)';
+    roleField.append(roleLabel,multiBadges(own?['eigentuemer']:selected),choices);
     fields.append(aliasField,roleField);
 
     const actions=document.createElement('div');
@@ -1983,9 +1986,9 @@ async function loadAdminUsers(){
 
     if(!own){
       async function saveUser(newApproval){
-        const {error}=await db.rpc('mirage_admin_set_user',{
+        const {error}=await db.rpc('mirage_multi_save',{
           p_user_id:entry.user_id,
-          p_role:select.value,
+          p_roles:Array.from(choices.querySelectorAll('input:checked'),c=>c.value),
           p_approved:newApproval
         });
 
@@ -2001,7 +2004,8 @@ async function loadAdminUsers(){
       }
 
       const saveRole=document.createElement('button');
-      saveRole.textContent='Rolle speichern';
+      saveRole.textContent='Rollen speichern';
+      saveRole.disabled=locked;
       saveRole.onclick=()=>saveUser(entry.approved);
 
       actions.append(saveRole);
@@ -2014,6 +2018,7 @@ async function loadAdminUsers(){
       approvalButton.className=
         entry.approved?'danger':'primary';
 
+      approvalButton.disabled=locked;
       approvalButton.onclick=()=>{
         if(confirm(
           entry.approved?
@@ -5209,5 +5214,9 @@ setInterval(()=>{if(!user||!approved||activeBan(ban)||app.style.display==='none'
 #calendarApp input:not([type=checkbox]):not([type=radio]),#calendarApp select,#calendarApp textarea,.modal input:not([type=checkbox]):not([type=radio]),.modal select,.modal textarea{background-image:linear-gradient(155deg,#84cfff0e,transparent 55%);border-color:#4c8fb66b;box-shadow:inset 0 1px 4px #0004}
 #calendarApp button:focus-visible,.modal button:focus-visible{outline:2px solid #a7edff;outline-offset:2px}
 </style>
+<style>.multiBadges{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.multiBadges span{font-size:10px;border:1px solid currentColor;border-radius:6px;padding:2px 6px;background:#0b1c32aa}.multiChoices{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.multiChoices label{display:flex;align-items:center;gap:5px;border:1px solid #365477;border-radius:8px;padding:6px;background:#142b4655}.adminrow .multiChoices input{width:auto;accent-color:#3485ec}</style>
 </body>
 </html>
+
+
+
