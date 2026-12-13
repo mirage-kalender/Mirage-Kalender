@@ -5276,5 +5276,16 @@ setInterval(()=>{const l=accessLevel();b.hidden=l<1;if(active&&(l<1||uid!==user?
 })();
 </script>
 
+<style>
+#calendarApp #mirageBell,#calendarApp #pnBell{--notice-glow:#fbbf24;display:inline-flex;align-items:center;justify-content:center;gap:10px;border:1px solid color-mix(in srgb,var(--notice-glow) 55%,#17364e);border-radius:12px;background:linear-gradient(145deg,#ffffff12,transparent 55%),#122d43;box-shadow:inset 0 0 12px #ffffff08,0 0 12px color-mix(in srgb,var(--notice-glow) 18%,transparent)}
+#calendarApp #pnBell{--notice-glow:#60a5fa}#calendarApp #pnBell[hidden]{display:none!important}
+.mirage-notice-icon{width:24px;height:24px;flex:none;color:var(--notice-glow);filter:drop-shadow(0 0 5px currentColor);transform-origin:50% 20%}
+#mirageBell.mirage-new-notice .mirage-notice-icon{animation:mirageMegaphonePulse 1s ease-in-out 3}#pnBell.mirage-new-notice .mirage-notice-icon{animation:mirageBellSwing .55s ease-in-out 4}
+@keyframes mirageMegaphonePulse{50%{transform:scale(1.15);filter:drop-shadow(0 0 10px currentColor)}}@keyframes mirageBellSwing{25%{transform:rotate(15deg)}75%{transform:rotate(-15deg)}}
+@media(prefers-reduced-motion:reduce){.mirage-notice-icon{animation:none!important}}
+</style>
+<script>
+(()=>{const icons=[['mirageBell','mirageBellCount','Mitteilungen','<path d="M3 9h5l11-5v16L8 15H3z M6 15l2 6h4l-2-6 M22 8v8"/>'],['pnBell','pnCount','Persönliche Benachrichtigungen','<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9 M10 21h4"/>']];for(const [id,cid,label,path] of icons){const b=document.getElementById(id),c=document.getElementById(cid);if(!b||!c)continue;for(const n of [...b.childNodes])if(n.nodeType===3)n.remove();b.insertAdjacentHTML('afterbegin','<svg class="mirage-notice-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+path+'</svg>');b.title=label;b.setAttribute('aria-label',label);let last=Number(c.textContent)||0;new MutationObserver(()=>{const next=Number(c.textContent)||0;if(next>last){b.classList.remove('mirage-new-notice');void b.offsetWidth;b.classList.add('mirage-new-notice')}else if(!next)b.classList.remove('mirage-new-notice');last=next}).observe(c,{childList:true,characterData:true,subtree:true});}})();
+</script>
 </body>
 </html>
