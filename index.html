@@ -1,7 +1,4 @@
 
-
-
-
 <!DOCTYPE html>
 <html lang="de">
 <head>
@@ -5290,8 +5287,18 @@ setInterval(()=>{const l=accessLevel();b.hidden=l<1;if(active&&(l<1||uid!==user?
 <script>
 (()=>{const icons=[['pnBell','pnCount','Mitteilungen','<path d="M3 9h5l11-5v16L8 15H3z M6 15l2 6h4l-2-6 M22 8v8"/>'],['mirageBell','mirageBellCount','Benachrichtigungen','<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9 M10 21h4"/>']];for(const [id,cid,label,path] of icons){const b=document.getElementById(id),c=document.getElementById(cid);if(!b||!c)continue;for(const n of [...b.childNodes])if(n.nodeType===3)n.remove();b.insertAdjacentHTML('afterbegin','<svg class="mirage-notice-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+path+'</svg>');b.title=label;b.setAttribute('aria-label',label);let last=Number(c.textContent)||0;new MutationObserver(()=>{const next=Number(c.textContent)||0;if(next>last){b.classList.remove('mirage-new-notice');void b.offsetWidth;b.classList.add('mirage-new-notice')}else if(!next)b.classList.remove('mirage-new-notice');last=next}).observe(c,{childList:true,characterData:true,subtree:true});}})();
 </script>
+
+<style id="mirage-sidebar-spacing-fix">
+#mirageSidebar{box-sizing:border-box;overflow-x:hidden;overflow-y:auto}
+#mirageSidebar nav{grid-template-columns:minmax(0,1fr);min-width:0;width:100%;gap:8px}
+#mirageSidebar nav button span{min-width:0;overflow-wrap:anywhere;white-space:normal}
+@media(min-width:761px){
+ #calendarApp:not(.nav-small){padding-left:314px!important}
+ #calendarApp:not(.nav-small) #mirageSidebar{width:290px!important;padding:16px 12px}
+}
+@media(max-width:760px){
+ #mirageSidebar:not(.mobile-closed){width:min(290px,85vw)!important}
+}
+</style>
 </body>
 </html>
-
-
-
