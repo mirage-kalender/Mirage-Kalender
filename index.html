@@ -1,4 +1,6 @@
 
+
+
 <!DOCTYPE html>
 <html lang="de">
 <head>
@@ -5300,5 +5302,33 @@ setInterval(()=>{const l=accessLevel();b.hidden=l<1;if(active&&(l<1||uid!==user?
  #mirageSidebar:not(.mobile-closed){width:min(290px,85vw)!important}
 }
 </style>
+<style>
+#mirageSidebar nav .mg-group{display:grid;gap:8px;min-width:0}#mirageSidebar nav .mg-heading{min-height:30px;padding:5px 3px;border:0;background:none;box-shadow:none;color:#91b8d2;font-size:10px;letter-spacing:1px;justify-content:space-between}#mirageSidebar nav .mg-body{display:grid;gap:8px;min-width:0}#mirageSidebar nav .mg-body[hidden],#mirageSidebar nav .mg-group[hidden]{display:none!important}#calendarApp.nav-small .mg-heading{display:none!important}@media(max-width:760px){#mirageSidebar.mobile-closed .mg-heading{display:none!important}}
+#mirageManagement[hidden]{display:none!important}.mg-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px}.mg-card{display:grid;gap:10px;text-align:left;padding:18px!important;min-height:110px;border-color:#427b9c!important;background:linear-gradient(145deg,#173b55,#0b2033)!important}.mg-card strong{font-size:30px;color:var(--mg-color)}.mg-card span{white-space:normal}.mg-track{display:flex;height:12px;border-radius:8px;overflow:hidden;background:#20394e;margin:16px 0}.mg-line{display:flex;justify-content:space-between;gap:12px;padding:8px 0}.mg-line b{color:var(--mg-color)}
+</style>
+<script>
+(()=>{
+const app=$('calendarApp'),nav=$('mirageSidebar').querySelector('nav'),side=$('mirageSidebar');
+const b=document.createElement('button');b.type='button';b.id='mirageManagementBtn';b.hidden=true;b.title='Management-Dashboard';b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 3v18h18M7 17v-5m5 5V8m5 9V4"/></svg><span>Management-Dashboard</span>';nav.append(b);
+const panel=document.createElement('section');panel.id='mirageManagement';panel.className='panel';panel.hidden=true;app.append(panel);
+const groups=[['ÜBERSICHT',['mirageDashboardBtn','mirageManagementBtn','mirageTabCalendar']],['TEAMMANAGEMENT',['mirageTabProtocols','hrAbs','hrFile','ticketNav']],['VERWALTUNG',['adminBtn','pnManageNav','logsBtn','systemBtn']]];
+let account=null,collapsed={},active=false,version=0,busy=false;
+const sections=groups.map(([name,ids])=>{const g=document.createElement('div'),h=document.createElement('button'),body=document.createElement('div');g.className='mg-group';h.className='mg-heading';h.type='button';body.className='mg-body';g.append(h,body);nav.append(g);for(const id of ids)if($(id))body.append($(id));h.addEventListener('click',e=>{e.stopPropagation();collapsed[name]=!collapsed[name];try{if(account)localStorage.setItem('mirage-nav-groups-'+account,JSON.stringify(collapsed))}catch{}sync()});return {name,g,h,body}});
+function allowed(){return accessLevel()>=2&&app.style.display!=='none'}
+function close(){active=false;version++;panel.hidden=true;panel.replaceChildren();b.removeAttribute('aria-current')}
+function sync(){const uid=user?.id||null;if(uid!==account){close();account=uid;try{collapsed=JSON.parse(localStorage.getItem('mirage-nav-groups-'+uid)||'{}')||{}}catch{collapsed={}}}b.hidden=!allowed();if(active&&!allowed())close();const small=app.classList.contains('nav-small')||(innerWidth<=760&&side.classList.contains('mobile-closed'));for(const {name,g,h,body} of sections){g.hidden=![...body.children].some(x=>!x.hidden&&x.style.display!=='none');body.hidden=!small&&!!collapsed[name];h.textContent=name+' '+(collapsed[name]?'▸':'▾');h.setAttribute('aria-expanded',String(!body.hidden))}}
+nav.addEventListener('click',e=>{const x=e.target.closest('button');if(x&&x!==b&&!x.classList.contains('mg-heading'))close()},true);
+function el(tag,text,parent){const n=document.createElement(tag);if(text!=null)n.textContent=text;if(parent)parent.append(n);return n}
+const defs=[['team','Teammitglieder','#60a5fa','mirageDashboardBtn'],['online','Aktuell online','#4ade80','mirageDashboardBtn'],['tickets','Offene Tickets','#fbbf24','ticketNav'],['pending','Offene Abwesenheitsanträge','#fb923c','hrAbs'],['events','Anstehende Termine','#38bdf8','mirageTabCalendar'],['archive','Archivierte Tickets','#c084fc','ticketNav']];
+let values={},track,lines,stamp;
+function build(){panel.replaceChildren();el('h1','Management-Dashboard',panel);el('p','MIRAGE · MANAGEMENT CENTER',panel);const grid=el('div',null,panel);grid.className='mg-grid';values={};for(const [key,label,color,target] of defs){const c=el('button',null,grid);c.type='button';c.className='mg-card';c.style.setProperty('--mg-color',color);values[key]=el('strong','–',c);el('span',label,c);c.onclick=()=>$(target)?.click()}el('h2','Live-Teamstatus',panel).style.marginTop='24px';track=el('div',null,panel);track.className='mg-track';lines=el('div',null,panel);el('h2','Handlungsbedarf',panel).style.marginTop='24px';for(const [key,label,target] of [['tickets','Offene Tickets bearbeiten','ticketNav'],['pending','Abwesenheitsanträge prüfen','hrAbs'],['events','Anstehende Termine ansehen','mirageTabCalendar']]){const c=el('button',label+' →',panel);c.style.margin='4px';c.onclick=()=>$(target)?.click()}stamp=el('p','Kennzahlen werden geladen …',panel);const refresh=el('button','Aktualisieren',panel);refresh.onclick=update}
+async function update(){if(!active||!allowed()||busy)return;busy=true;const v=version,uid=user.id;try{const results=await Promise.allSettled([db.rpc('mirage_access_level'),db.from('mirage_tickets').select('status',{count:'exact',head:true}).not('status','in','("Geschlossen","Abgelehnt")'),db.from('mirage_tickets').select('status',{count:'exact',head:true}).in('status',['Geschlossen','Abgelehnt']),db.from('mirage_absences').select('status',{count:'exact',head:true}).eq('status','pending'),db.rpc('mirage_absence_public')]);if(v!==version||!active||!allowed()||user.id!==uid)return;const r=results.map(x=>x.status==='fulfilled'&&!x.value.error?x.value:null);if(!r[0]||r[0].data<2){close();return}const now=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date()).replace(' ','T');const members=roster.filter(x=>!activeBan(bannedTeam.get(x.user_id)));const away=new Set((r[4]?.data||[]).filter(x=>x.starts<=now.slice(0,10)&&x.ends>=now.slice(0,10)).map(x=>x.user_id));const counts=[0,0,0,0];for(const m of members){const s=statusFor(m.user_id);counts[away.has(m.user_id)?3:s==='online'?0:s==='away'?1:2]++}values.team.textContent=members.length;values.online.textContent=members.filter(m=>statusFor(m.user_id)==='online').length;values.tickets.textContent=r[1]?.count??'–';values.archive.textContent=r[2]?.count??'–';values.pending.textContent=r[3]?.count??'–';values.events.textContent=events.filter(e=>e.date+'T'+e.start>=now).length;track.replaceChildren();lines.replaceChildren();['Online','Inaktiv','Offline','Genehmigte Abwesenheit'].forEach((label,i)=>{const color=['#4ade80','#fbbf24','#f87171','#60a5fa'][i];const seg=el('div',null,track);seg.style.cssText='background:'+color+';width:'+(members.length?counts[i]/members.length*100:0)+'%';const row=el('div',null,lines);row.className='mg-line';row.style.setProperty('--mg-color',color);el('span',label,row);el('b',r[4]?counts[i]:'–',row)});stamp.textContent='Aktualisiert: '+new Date().toLocaleTimeString('de-DE')+(r.slice(1).some(x=>!x)?' · Einzelne Daten nicht verfügbar':'')+' · Nur zugängliche Datensätze'}catch(e){if(v===version&&stamp)stamp.textContent='Aktualisierung fehlgeschlagen.'}finally{busy=false}}
+b.onclick=()=>{if(!allowed())return;active=true;version++;for(const id of ['mirageCalendarContent','mirageProtocolCenter','adminPanel','logsPanel','systemPanel','mirageHR','mirageTickets','pnOwner'])if($(id))$(id).style.display='none';for(const x of nav.querySelectorAll('button'))x.removeAttribute('aria-current');b.setAttribute('aria-current','page');panel.hidden=false;build();update()};setInterval(sync,1000);setInterval(update,30000);sync();
+})();
+</script>
+
 </body>
 </html>
+
+
+
