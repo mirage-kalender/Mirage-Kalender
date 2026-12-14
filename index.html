@@ -2,6 +2,8 @@
 
 
 
+
+
 <!DOCTYPE html>
 <html lang="de">
 <head>
@@ -681,7 +683,7 @@ function statusFor(id){
 
 const multiLabels={eigentuemer:['Eigentümer','#eab308'],projektleitung:['Projektleitung','#ef4444'],serverleitung:['Serverleitung','#22c55e'],team_verwaltung:['Team-Verwaltung','#fb923c'],administrator:['Administrator','#60a5fa'],zuschauer:['Zuschauer','#9ca3af']};
 let multiMap=new Map(), bannedTeam=new Map();
-const deptLabels={orga_state:['Orga-Verwaltung-State','#ffffff'],orga_crime:['Orga-Verwaltung-Crime','#a0a0a0'],unoff:['Unoff-Verwaltung','#55d5c1'],event:['Event-Verwaltung','#ffb76e'],bio:['Bio-Verwaltung','#ff00ff']};
+const deptLabels={orga_state:['Orga-Verwaltung-State','#ffffff'],orga_crime:['Orga-Verwaltung-Crime','#a0a0a0'],unoff:['Unoff-Verwaltung','#55d5c1'],event:['Event-Verwaltung','#ffb76e'],bio:['Bio-Verwaltung','#ff00ff'],pc_checker:['PC Checker','#ff0000']};
 let deptMap=new Map(),deptReady=false;
 async function deptLoad(){const uid=user?.id;deptReady=false;const {data,error}=await db.rpc('mirage_departments_list');if(uid!==user?.id||accessLevel()<0)return;if(error){deptMap.clear();console.warn(error);return;}deptMap=new Map((data||[]).map(r=>[r.user_id,r.departments]));deptReady=true;}
 function deptBadges(id){const el=document.createElement('div');el.className='multiBadges';for(const key of deptMap.get(id)||[]){if(!deptLabels[key])continue;const b=document.createElement('span');b.textContent=deptLabels[key][0];b.style.color=deptLabels[key][1];el.append(b);}return el;}
