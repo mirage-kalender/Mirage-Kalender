@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="de">
 <head>
@@ -1169,6 +1168,23 @@ function subscribeEvents(){
     .subscribe();
 }
 
+// Layout paralleler Termine: sichtbare Kartenintervalle in freie Spalten verteilen.
+function mirageEventLanes(dayEvents){
+  const items=dayEvents.map(ev=>({ev,top:(mins(ev.start)-420)/60*56,height:Math.max(27,(mins(ev.end)-mins(ev.start))/60*56-3)}))
+    .filter(x=>Number.isFinite(x.top)&&Number.isFinite(x.height)&&x.top>=0&&mins(x.ev.start)<1440)
+    .sort((a,b)=>a.top-b.top||b.height-a.height||String(a.ev.id).localeCompare(String(b.ev.id)));
+  let group=[],ends=[],groupEnd=-Infinity;
+  function finish(){for(const item of group)item.count=ends.length;group=[];ends=[];groupEnd=-Infinity;}
+  for(const item of items){
+    if(item.top>=groupEnd)finish();
+    let lane=ends.findIndex(end=>end<=item.top);
+    if(lane<0)lane=ends.length;
+    ends[lane]=item.top+item.height;
+    item.lane=lane;group.push(item);groupEnd=Math.max(groupEnd,ends[lane]);
+  }
+  finish();return items;
+}
+
 function renderCalendar(){
   if(!approved||activeBan(ban))return;
 
@@ -1237,16 +1253,21 @@ function renderCalendar(){
       col.append(slot);
     }
 
-    for(const ev of events.filter(x=>x.date===key)){
-      const top=(mins(ev.start)-420)/60*56;
-      const height=(mins(ev.end)-mins(ev.start))/60*56;
-
-      if(top<0||mins(ev.start)>=1440)continue;
+    const layout=mirageEventLanes(events.filter(x=>x.date===key));
+    const maxLanes=Math.max(1,...layout.map(x=>x.count));
+    // Bei vielen parallelen Terminen die Tagesspalte verbreitern statt Karten zu verdecken.
+    const minWidth=Math.max(115,maxLanes*88);
+    col.style.minWidth=minWidth+'px';
+    hd.style.minWidth=minWidth+'px';
+    for(const {ev,top,height,lane,count} of layout){
 
       const box=document.createElement('div');
       box.className='event '+ev.category;
       box.style.top=top+'px';
-      box.style.height=Math.max(27,height-3)+'px';
+      box.style.height=height+'px';
+      box.style.left=`calc(${lane/count*100}% + 4px)`;
+      box.style.right=`calc(${(count-lane-1)/count*100}% + 4px)`;
+      box.title=ev.title+' · '+ev.start+'–'+ev.end+(ev.description?' · '+ev.description:'');
 
       box.innerHTML=
         '<b>'+esc(ev.title)+'</b><small>'+
@@ -1286,6 +1307,11 @@ function renderCalendar(){
 
     body.append(col);
   }
+  const timeWidth=window.matchMedia('(max-width:760px)').matches?51:60;
+  const widths=Array.from(body.querySelectorAll('.daycol'),col=>parseInt(col.style.minWidth,10));
+  const tracks=timeWidth+'px '+widths.map(w=>`minmax(${w}px,1fr)`).join(' ');
+  head.style.gridTemplateColumns=body.style.gridTemplateColumns=tracks;
+  body.parentElement.style.minWidth=(timeWidth+widths.reduce((a,b)=>a+b,0))+'px';
 }
 
 function openEvent(ev={}){
