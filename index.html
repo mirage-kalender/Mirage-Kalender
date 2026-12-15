@@ -1292,16 +1292,6 @@ function renderCalendar(){
         }
       };
 
-      // Zusage-Button: auch für Teammitglieder ohne Bearbeitungsrecht.
-      if(ev.id){
-        const rsvp=document.createElement('button');
-        rsvp.type='button';
-        rsvp.className='mirage-rsvp-open';
-        rsvp.textContent='✓ Teilnahme';
-        rsvp.title='Zu- oder Absage für diesen Termin';
-        rsvp.onclick=e=>{e.stopPropagation();mirageOpenRsvp(ev)};
-        box.append(rsvp);
-      }
       col.append(box);
     }
 
