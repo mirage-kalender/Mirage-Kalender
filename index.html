@@ -1,6 +1,18 @@
 <!DOCTYPE html>
 <html lang="de">
 <head>
+<script id="mirage-url-cleanup">
+(function(){
+  try {
+    const url = new URL(window.location.href);
+    const tracking = [...url.searchParams.keys()].filter(key => /^utm_/i.test(key));
+    if (!tracking.length) return;
+    tracking.forEach(key => url.searchParams.delete(key));
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+  } catch (error) { console.warn('URL-Bereinigung:', error); }
+})();
+</script>
+
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MIRAGE KALENDER</title>
