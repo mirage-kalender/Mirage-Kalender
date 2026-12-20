@@ -1184,14 +1184,12 @@ $('resetForm').onsubmit=async e=>{
 async function loadEvents(){
   if(!user||!approved||activeBan(ban))return;
 
-  const {data,error}=await db.from('mirage_events')
-    .select('*')
-    .order('event_date')
-    .order('start_time');
-
-  if(error){
-    console.error('Termine:',error);
-    return;
+  const currentUser=user.id;const data=[];
+  for(let page=0;page<100;page++){
+    const {data:batch,error}=await db.from('mirage_events').select('*').order('event_date').order('start_time').order('id').range(page*500,page*500+499);
+    if(error){console.error('Termine:',error);return}
+    if(user?.id!==currentUser||!approved)return;
+    data.push(...(batch||[]));if(!batch||batch.length<500)break;
   }
 
   events=(data||[]).map(r=>({
@@ -1203,7 +1201,8 @@ async function loadEvents(){
     end:String(r.end_time).slice(0,5),
     description:r.description||'',
     createdBy:r.created_by||null,
-    createdAt:r.created_at||null
+    createdAt:r.created_at||null,
+    seriesId:r.series_id||null,seriesDay:r.series_day||null
   }));
 }
 
@@ -1399,6 +1398,7 @@ function openEvent(ev={}){
     info.style.display='none';
   }
 
+  window.mirageExpOpenEvent?.(ev);
   $('eventBackdrop').classList.add('open');
 }
 
@@ -1442,12 +1442,14 @@ $('eventForm').onsubmit=async e=>{
     description:$('eventDescription').value.trim()
   };
 
-  const result=id?
-    await db.from('mirage_events').update(item).eq('id',id):
-    await db.from('mirage_events').insert({
-      ...item,
-      created_by:user.id
-    });
+  const submit=$('eventForm').querySelector('button[type=submit]');
+  if(submit.disabled)return;submit.disabled=true;
+  let result;
+  try {
+    result=await window.mirageExpEventSave?.(id,item);
+    if(!result)result=id?await db.from('mirage_events').update(item).eq('id',id):await db.from('mirage_events').insert({...item,created_by:user.id});
+  }catch(error){result={error}}finally{submit.disabled=false}
+
 
   if(result.error){
     alert(result.error.message);
@@ -1469,11 +1471,10 @@ $('eventDelete').onclick=async()=>{
 
   const id=$('eventId').value;
 
-  if(!id||!confirm('Termin wirklich löschen?'))return;
+  if(!id||!confirm('Termin wirklich löschen? '+(events.find(e=>String(e.id)===id)?.seriesId?('Umfang: '+($('mirageRepeatScope')?.querySelector('select')?.selectedOptions[0]?.textContent||'Nur diesen Termin')):'')))return;
 
-  const {error}=await db.from('mirage_events')
-    .delete()
-    .eq('id',id);
+  const special=await window.mirageExpEventDelete?.(id);
+  const {error}=special||await db.from('mirage_events').delete().eq('id',id);
 
   if(error){
     alert(error.message);
@@ -1928,6 +1929,7 @@ async function loadAdminUsers(){
 
   try{await multiLoad();}catch(e){target.textContent="Rollen konnten nicht geladen werden: "+e.message;return;}
   target.replaceChildren();
+  let expMembers=[];try{const r=await db.rpc('mirage_exp_members');if(!r.error)expMembers=r.data||[]}catch{}
 
   for(const entry of data||[]){
     const own=
@@ -2003,6 +2005,7 @@ async function loadAdminUsers(){
     const deptField=document.createElement('div');const deptTitle=document.createElement('label');deptTitle.textContent='Abteilungszugehörigkeit (ohne zusätzliche Rechte)';const deptChoices=document.createElement('div');deptChoices.className='multiChoices';
     for(const [key,[label,color]] of Object.entries(deptLabels)){const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.value=key;c.checked=(deptMap.get(entry.user_id)||[]).includes(key);c.disabled=locked||!deptReady;l.style.color=color;l.append(c,document.createTextNode(label));deptChoices.append(l);}
     deptField.append(deptTitle,deptBadges(entry.user_id),deptChoices);fields.append(deptField);
+    window.mirageExpAdmin?.(fields,entry,locked,expMembers.find(x=>x.user_id===entry.user_id));
 
 
     const actions=document.createElement('div');
@@ -5179,13 +5182,14 @@ function details(ev){
  for(const [value,label] of [['yes','✓  Zusagen'],['maybe','◷  Vielleicht'],['no','✕  Absagen'],['withdraw','↶  Teilnahme widerrufen']]){const b=button(own,label,async()=>{if(busy||version!==detailVersion||!canEdit())return;if(value==='withdraw'&&!confirm('Möchtest du deine Rückmeldung wirklich widerrufen?'))return;busy=true;for(const x of own.children)x.disabled=true;try{const {error}=value==='withdraw'?await db.from('mirage_event_rsvps').delete().eq('event_id',String(ev.id)).eq('user_id',user.id).select('user_id').single():await db.from('mirage_event_rsvps').upsert({event_id:String(ev.id),user_id:user.id,response:value},{onConflict:'event_id,user_id'});if(error)throw error;await refresh();window.mirageRefreshAttendance?.()}catch(e){message.textContent='Speichern fehlgeschlagen: '+e.message}finally{busy=false;for(const x of own.children)x.disabled=false;const feedback=message.textContent;await refresh();if(feedback.startsWith('Speichern fehlgeschlagen'))message.textContent=feedback}});b.dataset.response=value}
  if(canEdit()){button(actions,'✎  Termin bearbeiten',()=>{if(canEdit())openEvent(ev)});button(actions,'▣  Termin löschen',()=>{if(canEdit()){openEvent(ev);$('eventDelete').click()}},'danger');button(actions,'▤  Protokoll erstellen / bearbeiten',()=>{if(canEdit())window.mirageOpenProtocolForEvent(ev)})}
  button(actions,'Teilnehmerübersicht öffnen',()=>mirageOpenRsvp(ev));
+ window.mirageExpMoveAction?.(actions,ev);
  refresh();detail.refreshParticipants=refresh;
 }
 
 details(null);
 setInterval(()=>{if(mode==='calendar'&&selected&&user&&approved&&!activeBan(ban))detail.refreshParticipants?.()},15000);
 const originalRender=renderCalendar;renderCalendar=function(){originalRender();if(mode==='calendar'&&selected)details(events.find(e=>String(e.id)===String(selected)));if(mode==='dashboard')for(const slot of main.querySelectorAll('.slot'))slot.onclick=null;update()};
-function update(){if(!user||!approved||activeBan(ban)||app.style.display==='none')return;$('mirageGreeting').textContent='Willkommen zurück, '+(alias||'Teammitglied')+'!';$('mirageGreetingRole').textContent=(owner?'Eigentümer':role==='projektleitung'?'Projektleitung':role==='administrator'?'Administrator':'Zuschauer')+' · Mirage Kalender';const now=new Date(), stamp=d=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(d).replace(' ','T'),berlinNow=stamp(now),berlinLimit=stamp(new Date(+now+86400000)),mon=monday(now),sun=new Date(mon);sun.setDate(sun.getDate()+6);$('mirageDashboardUpcoming').textContent=events.filter(e=>{const t=e.date+'T'+e.start.slice(0,5);return t>berlinNow&&t<=berlinLimit}).length;$('mirageStatWeek').textContent=events.filter(e=>e.date>=dateKey(mon)&&e.date<=dateKey(sun)).length;$('mirageStatTeam').textContent=roster.filter(r=>statusFor(r.user_id)==='online').length;}
+function update(){if(!user||!approved||activeBan(ban)||app.style.display==='none')return;const hour=Number(new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',hourCycle:'h23'}).format(new Date()));$('mirageGreeting').textContent=(hour<5?'Gute Nacht':hour<11?'Guten Morgen':hour<18?'Guten Tag':'Guten Abend')+', '+(alias||'Teammitglied')+'!';$('mirageGreetingRole').textContent=(owner?'Eigentümer':accessLevel()===4?'Projektleitung':accessLevel()===3?'Serverleitung':accessLevel()===2?'Team-Verwaltung':accessLevel()===1?'Administrator':'Zuschauer')+' · Mirage Kalender';const now=new Date(), stamp=d=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(d).replace(' ','T'),berlinNow=stamp(now),berlinLimit=stamp(new Date(+now+86400000)),mon=monday(now),sun=new Date(mon);sun.setDate(sun.getDate()+6);$('mirageDashboardUpcoming').textContent=events.filter(e=>{const t=e.date+'T'+e.start.slice(0,5);return t>berlinNow&&t<=berlinLimit}).length;$('mirageStatWeek').textContent=events.filter(e=>e.date>=dateKey(mon)&&e.date<=dateKey(sun)).length;$('mirageStatTeam').textContent=roster.filter(r=>statusFor(r.user_id)==='online').length;}
 window.mirageSelectCalendarEvent=ev=>{if(mode==='dashboard')show('calendar');details(ev);detail.scrollIntoView({behavior:"smooth",block:"start"})};
 setInterval(()=>{if(!user||!approved||activeBan(ban)||app.style.display==='none'){account=null;return}if(account!==user.id){account=user.id;show('dashboard')}update();if(mode==='calendar'&&selected&&!events.some(e=>String(e.id)===String(selected)))details(null)},700);
 })();</script><style>#mirageWorkDetails{display:grid;gap:12px;background:none!important;border:0!important;padding:0!important;box-shadow:none!important;align-content:start}#mirageWorkDetails .mirage-detail-card{padding:15px;border:1px solid #138fc0;border-radius:14px;background:linear-gradient(145deg,#092438,#030f1b);box-shadow:inset 0 0 16px #009aff19,0 0 12px #008cff18}#mirageWorkDetails h2{font-size:17px;margin:0 0 12px;color:#edfaff}#mirageWorkDetails h3{font-size:15px;padding:9px;background:#092b44;border:1px solid #176c9d;border-radius:8px;margin:0 0 10px} .mirage-detail-meta{font-size:13px;line-height:1.6;overflow-wrap:anywhere;margin:5px 0}.mirage-detail-meta span{color:#a8c5db}.mirage-detail-meta strong{font-weight:500}.mirage-detail-person{display:grid;grid-template-columns:34px minmax(0,1fr) auto;align-items:center;gap:8px;margin:10px 0;font-size:12px}.mirage-detail-person .avatar{width:32px;height:32px;font-size:11px}.mirage-response{padding:3px 6px;border-radius:8px;font-size:11px;background:#233849}.mirage-response.yes{color:#43ef88;background:#073b2b}.mirage-response.no{color:#ff8a98;background:#43202b}.mirage-response.maybe{color:#ffc26e;background:#493219}#mirageWorkDetails .mirage-detail-card>button{width:100%;text-align:left;margin:5px 0;padding:9px;border:1px solid #176c9d;background:#09283d}#mirageWorkDetails .mirage-detail-card>button.danger{border-color:#d34f62;color:#ff9ba8;background:#291723}.mirage-detail-own{display:flex;gap:4px;flex-wrap:wrap;margin-top:12px}.mirage-detail-own button{flex:1;padding:7px 4px;font-size:11px}.mirage-detail-own button.selected{border-color:#35e4ff;background:#07517a}#calendarApp.mirage-dashboard #mirageWorkDetails{display:none!important}</style><style>
@@ -5431,9 +5435,9 @@ headerAvatar.onclick=() => b.click();$('userStatus').addEventListener('click',()
 function row(text,parent=body){const n=el('div',text,parent);n.className='mp-row';return n}
 function build(){panel.replaceChildren();el('h1','Mein Profil',panel);const hero=el('div',null,panel);hero.className='mp-hero';el('small','MIRAGE · PROFILCENTER',hero);heroAvatar=el('div',initials(),hero);heroAvatar.className='avatar';paint(heroAvatar);const dot=el('span',null,heroAvatar);dot.className='mp-presence';dot.setAttribute('aria-hidden','true');el('h2',alias||'Alias noch nicht vergeben',hero);if(owner){const crown=el('span','♛ EIGENTÜMER',hero);crown.className='mp-owner-crown'}else hero.append(multiBadges([...new Set([role,...(ban?.extra_roles||[])])],false));hero.append(deptBadges(user.id));statusLine=el('p','',hero);el('small','Registriert seit '+(user.created_at?new Date(user.created_at).toLocaleDateString('de-DE'):'–'),hero);const grid=el('div',null,panel);grid.className='mp-grid';counts={};for(const [k,t] of [['days','Tage seit Registrierung'],['rsvp','Termin-Zusagen'],['tickets','Eigene Tickets'],['upcoming','Anstehende Zusagen']]){const c=el('div',null,grid);counts[k]=el('strong','–',c);el('span',t,c)}const tabs=el('div',null,panel);tabs.className='mp-tabs';for(const t of ['Übersicht','Sicherheit','Einstellungen'])button(tabs,t,()=>{tab=t;draw();for(const n of tabs.children)n.setAttribute('aria-pressed',String(n.textContent===t))}).setAttribute('aria-pressed',String(t===tab));body=el('div',null,panel);notice=el('p','',panel);draw();updateStats()}
 function updateStats(){if(!active)return;for(const k in counts)counts[k].textContent=stats[k]??'–';statusLine.textContent=localStatus()==='online'?'● Online':'● Inaktiv';statusLine.style.color=localStatus()==='online'?'#4ade80':'#fbbf24';heroAvatar.querySelector('.mp-presence')?.classList.toggle('away',localStatus()!=='online')}
-function draw(){body.replaceChildren();if(tab==='Übersicht'){row('Alias: '+(alias||'–'));row('Rollen und Alias werden durch die Verwaltung vergeben.');for(const [label,id,min] of [['Meine Personalakte','hrFile',1],['Meine Abwesenheiten','hrAbs',0],['Meine Tickets','ticketNav',1],['Meine Termine','mirageTabCalendar',0]])if(accessLevel()>=min){const n=row(null);button(n,label+' →',()=>$(id)?.click())}const n=row(null);el('h3','Eigene sichtbare Personalakteneinträge',n);if(accessLevel()<1)el('p','Nicht verfügbar für Zuschauer.',n);else ownEntries(n);}
+function draw(){body.replaceChildren();if(tab==='Übersicht'){row('Alias: '+(alias||'–'));row('Rollen und Alias werden durch die Verwaltung vergeben.');for(const [label,id,min] of [['Meine Personalakte','hrFile',1],['Meine Abwesenheiten','hrAbs',0],['Meine Tickets','ticketNav',1],['Meine Termine','mirageTabCalendar',0]])if(accessLevel()>=min){const n=row(null);button(n,label+' →',()=>$(id)?.click())}const n=row(null);el('h3','Eigene sichtbare Personalakteneinträge',n);if(accessLevel()<1)el('p','Nicht verfügbar für Zuschauer.',n);else ownEntries(n);window.mirageExpProfile?.(body);}
 else if(tab==='Sicherheit'){row('E-Mail: '+(user.email||'–'));row('Aktuelle Sitzung: angemeldet');const n=row(null);el('h3','Passwort ändern',n);const f=el('form',null,n);const a=el('input',null,f);a.type='password';a.autocomplete='new-password';a.placeholder='Neues Passwort (mind. 8 Zeichen)';a.required=true;a.minLength=8;a.setAttribute('aria-label','Neues Passwort');const c=el('input',null,f);c.type='password';c.autocomplete='new-password';c.placeholder='Passwort wiederholen';c.required=true;c.setAttribute('aria-label','Passwort wiederholen');const submit=el('button','Passwort speichern',f);submit.type='submit';const msg=el('p','',f);f.onsubmit=async e=>{e.preventDefault();if(!allowed()||a.value!==c.value){msg.textContent='Passwörter stimmen nicht überein.';return}submit.disabled=true;try{const {error}=await db.auth.updateUser({password:a.value});if(error)throw error;a.value=c.value='';msg.textContent='Passwort geändert.'}catch(e){msg.textContent=e.message}finally{submit.disabled=false}};button(body,'Abmelden',()=>$('logoutBtn').click());window.mirageOwnSecurity?.(body)}
-else{el('h2','Mirage Avatar Studio',body);el('p','Dein Alias wird automatisch in das Cyberpunk-Motiv integriert.',body);const random=button(body,'Neues Profilbild generieren',()=>window.mirageStudioRandom(random));el('p','',body);window.miragePhotoControls(body);const n=row(null);button(n,'Benachrichtigungseinstellungen öffnen',()=>{if($('pnBox').hidden)$('pnBell').click();const x=[...$('pnBox').querySelectorAll('button')].find(x=>/einstellungen/i.test(x.textContent));if(x)x.click()});const m=row(null);button(m,'Navigation ein-/ausklappen',()=>$('mirageNavToggle').click());el('p','Avatar-Auswahl wird in deinem Konto gespeichert. Navigationskategorien bleiben gerätebezogen.',body)}}
+else{el('h2','Mirage Avatar Studio',body);el('p','Dein Alias wird automatisch in das Cyberpunk-Motiv integriert.',body);const random=button(body,'Neues Profilbild generieren',()=>window.mirageStudioRandom(random));el('p','',body);window.miragePhotoControls(body);window.mirageExpSettings?.(body);const n=row(null);button(n,'Benachrichtigungseinstellungen öffnen',()=>{if($('pnBox').hidden)$('pnBell').click();const x=[...$('pnBox').querySelectorAll('button')].find(x=>/einstellungen/i.test(x.textContent));if(x)x.click()});const m=row(null);button(m,'Navigation ein-/ausklappen',()=>$('mirageNavToggle').click());el('p','Avatar-Auswahl wird in deinem Konto gespeichert. Navigationskategorien bleiben gerätebezogen.',body)}}
 async function ownEntries(n){const v=epoch,id=uid;try{const {data,error}=await db.from('mirage_personnel_entries').select('category,subject,body,created_at').eq('user_id',id).eq('visible',true).order('created_at',{ascending:false}).limit(20);if(v!==epoch||!active||uid!==id||!n.isConnected)return;if(error)throw error;for(const a of data||[]){el('strong',a.category+' · '+a.subject,n);el('p',a.body,n)}if(!data?.length)el('p','Keine sichtbaren Einträge.',n)}catch(e){if(n.isConnected)el('p','Einträge nicht verfügbar.',n)}}
 async function saveTheme(t){if(!allowed()||busy)return;busy=true;const id=uid;try{const {error}=await db.from('mirage_profile_preferences').upsert({user_id:id,avatar_theme:t});if(error)throw error;if(uid!==id)return;theme=t;paint(headerAvatar);if(active){paint(heroAvatar);draw();notice.textContent='Avatar gespeichert.'}}catch(e){if(active&&uid===id)notice.textContent='Speichern fehlgeschlagen: '+e.message}finally{busy=false}}
 async function refresh(){if(!active||!allowed())return;const v=epoch,id=uid;const [r,t]=await Promise.allSettled([db.from('mirage_event_rsvps').select('event_id').eq('user_id',id).eq('response','yes'),accessLevel()>=1?db.from('mirage_tickets').select('id',{count:'exact',head:true}).eq('creator',id):Promise.resolve({count:null})]);if(v!==epoch||uid!==id||!active||!allowed())return;const a=r.status==='fulfilled'&&!r.value.error?r.value.data:null;const now=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date()).replace(' ','T');const ids=new Set((a||[]).map(x=>String(x.event_id)));stats={days:user.created_at?Math.max(0,Math.floor((Date.now()-new Date(user.created_at))/86400000)):null,rsvp:a?ids.size:null,upcoming:a?events.filter(e=>ids.has(String(e.id))&&e.date+'T'+e.start>=now).length:null,tickets:t.status==='fulfilled'&&!t.value.error?t.value.count:null};updateStats()}
@@ -5708,7 +5712,122 @@ window.mirageOwnSecurity=function(parent){
 })();
 </script>
 
+<style id="mirage-experience-css">
+#calendarApp{--exp-accent:#38bdf8;--blue:var(--exp-accent);--glass-edge:color-mix(in srgb,var(--exp-accent) 48%,#263d55)}
+#calendarApp button.primary{background:linear-gradient(145deg,color-mix(in srgb,var(--exp-accent) 33%,#102b48),#0b2138);border-color:var(--exp-accent)}
+#mirageRepeat [hidden]{display:none!important}
+#calendarApp #mirageSidebar nav button[aria-current="page"],#calendarApp #mirageStats>div,#calendarApp .exp-card{border-color:color-mix(in srgb,var(--exp-accent) 65%,#263d55)}
+#calendarApp #mirageHero strong,#calendarApp #mirageStats b,#calendarApp .exp-accent{color:var(--exp-accent);text-shadow:0 0 15px color-mix(in srgb,var(--exp-accent) 55%,transparent)}
+#calendarApp .exp-card{padding:16px;margin:12px 0;border:1px solid #385972;border-radius:14px;background:linear-gradient(145deg,#132c44,#0b1c2f);overflow-wrap:anywhere;min-width:0}
+#calendarApp .exp-tools,.exp-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+#calendarApp .exp-tools>*{max-width:100%;min-width:0}
+.exp-card input,.exp-card select,.exp-card textarea,.exp-dialog input,.exp-dialog select,.exp-dialog textarea,#mirageRepeat input,#mirageRepeat select{background:#0b1b2b;color:#eaf6ff;border:1px solid #426581;border-radius:8px;padding:8px;max-width:100%;box-sizing:border-box}
+.exp-dialog{background:#10263b;color:#edfaff;border:1px solid #529ccc;border-radius:16px;padding:20px;max-width:min(650px,92vw);width:100%;max-height:88vh;overflow:auto;box-sizing:border-box}
+.exp-dialog::backdrop{background:#030b17dd;backdrop-filter:blur(5px)}.exp-dialog form{display:grid;gap:10px}
+.exp-dialog label,.exp-card label{display:block;color:#a8cbe4;font-size:13px;margin:5px 0}
+.exp-dialog .exp-tools label,.exp-card .exp-tools label,#mirageRepeat .exp-tools label{display:flex;align-items:center;gap:5px}
+.exp-muted{color:#a5bed4;font-size:12px}.exp-good{color:#4ade80}.exp-warn{color:#fbbf24}.exp-bad{color:#fb7185}
+#calendarApp.exp-compact .panel{padding:12px!important}#calendarApp.exp-compact #mirageSidebar nav button{min-height:42px;padding:5px 8px}#calendarApp.exp-compact .exp-card,#calendarApp.exp-compact .mp-row{padding:10px;margin:6px 0}
+#calendarApp.exp-still *,#calendarApp.exp-still *::before,#calendarApp.exp-still *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+#calendarApp #mirageStats>div[hidden],#mirageMove[hidden],#mirageMoveBtn[hidden],#mirageRepeat[hidden],#mirageRepeatCustom[hidden],#mirageRepeatScope[hidden]{display:none!important}
+#calendarApp #mirageStats{grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))}
+#calendarApp #mirageExpFeed{grid-column:span 2;text-align:left;min-width:0}
+#mirageExpFeed .exp-feed-line{padding:6px 0;border-top:1px solid #35516b;font-size:12px}
+#calendarApp .mp-hero.exp-banner{background-position:center;background-size:cover;background-repeat:no-repeat;text-shadow:0 2px 6px #000}
+#calendarApp .exp-id{position:relative;background:radial-gradient(ellipse at 10% 5%,color-mix(in srgb,var(--exp-accent) 24%,#102b47),transparent 60%),linear-gradient(135deg,#102338,#050e20);border:1px solid var(--exp-accent);border-radius:20px;padding:22px;max-width:620px;box-shadow:0 0 24px color-mix(in srgb,var(--exp-accent) 23%,transparent)}
+.exp-id-head{display:flex;justify-content:space-between;align-items:center;gap:12px;letter-spacing:4px;font-weight:800}.exp-id-main{display:flex;align-items:center;gap:18px;margin:18px 0}.exp-id-main .avatar{width:90px;height:90px;flex-shrink:0}.exp-id-code{font-size:clamp(22px,4vw,36px);font-weight:800;color:var(--exp-accent);word-break:break-all}
+.exp-medals{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px}.exp-medal{border:1px solid #41607b;border-radius:10px;padding:10px;text-align:center}.exp-medal:not(.earned){opacity:.42}.exp-medal.earned{color:#fbbf24;border-color:#bb8b32}
+#mirageRepeat{border:1px solid #426581;border-radius:10px;padding:10px;margin:10px 0}#mirageRepeat summary{cursor:pointer}#mirageRepeat label{font-size:13px}
+#calendarApp #mirageMove:not([hidden]){display:block!important;grid-column:1/-1;width:100%;min-width:0;box-sizing:border-box}
+@media(max-width:630px){#calendarApp #mirageExpFeed{grid-column:1/-1}.exp-id-main{gap:10px}.exp-id-main .avatar{width:64px;height:64px}}
+</style>
+<script id="mirage-experience-js">
+(()=>{
+'use strict';
+const app=$('calendarApp'),nav=$('mirageSidebar').querySelector('nav');
+const el=(tag,t,p)=>{const n=document.createElement(tag);if(t!=null)n.textContent=t;if(p)p.append(n);return n};
+const btn=(p,t,fn)=>{const n=el('button',t,p);n.type='button';n.onclick=fn;return n};
+const card=(p,t)=>{const n=el('section',null,p);n.className='exp-card';if(t)el('h3',t,n);return n};
+const tools=p=>{const n=el('div',null,p);n.className='exp-tools';return n};
+const label=(p,t,type='text',value='')=>{const l=el('label',t,p),n=el('input',null,l);n.type=type;n.value=value;return n};
+const select=(p,t,opts)=>{const l=el('label',t,p),n=el('select',null,l);for(const [v,s] of opts){const o=el('option',s,n);o.value=v}return n};
+const check=(p,t,v)=>{const l=el('label',null,p),n=el('input',null,l);n.type='checkbox';n.checked=!!v;l.append(document.createTextNode(t));return n};
+const rpc=async(n,a)=>{const {data,error}=await db.rpc(n,a);if(error)throw error;return data};
+const permitted=(n=0)=>accessLevel()>=n&&app.style.display!=='none';
+const iso=d=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
+const fmt=d=>d?new Date(d).toLocaleString('de-DE',{timeZone:'Europe/Berlin'}):'–';
+const day=d=>d?new Date(d.slice(0,10)+'T12:00:00Z').toLocaleDateString('de-DE',{timeZone:'Europe/Berlin'}):'–';
+const colors={Cyber:'#38bdf8',Emerald:'#4ade80',Crimson:'#fb4666',Royal:'#a855f7',Gold:'#fbbf24',Ice:'#a5f3fc'};
+const roles={eigentuemer:'Eigentümer',projektleitung:'Projektleitung',serverleitung:'Serverleitung',team_verwaltung:'Team-Verwaltung',administrator:'Administrator',zuschauer:'Zuschauer'};
+const widgets={upcoming:'Anstehende Termine',week:'Termine der Woche',online:'Online-Team',notices:'Ungelesene Mitteilungen',feed:'Live-Aktivitätsfeed'};
+const defaults=()=>({theme:'Cyber',animations:true,compact:false,order:Object.keys(widgets),hidden:[],bannerStyle:'Cyber'});
+let prefs=defaults(),banner=null,uid=null,loaded=false;
+const stats=$('mirageStats'),existing=[...stats.children];existing.forEach((n,i)=>n.dataset.expWidget=['upcoming','week','online'][i]);
+const notices=el('div',null,stats);notices.dataset.expWidget='notices';const noticesValue=el('b','–',notices);el('span','Ungelesene Mitteilungen',notices);
+const feed=el('div',null,stats);feed.id='mirageExpFeed';feed.dataset.expWidget='feed';el('strong','Live-Aktivitätsfeed',feed);const feedBody=el('div',null,feed);el('small','Kalenderaktivitäten',feed).className='exp-muted';
+function normalize(x){x=x&&typeof x==='object'?x:{};const validOrder=Array.isArray(x.order)?x.order.filter(k=>Object.hasOwn(widgets,k)):[];return {...defaults(),theme:Object.hasOwn(colors,x.theme)?x.theme:'Cyber',animations:x.animations!==false,compact:x.compact===true,order:[...new Set([...validOrder,...Object.keys(widgets)])],hidden:Array.isArray(x.hidden)?x.hidden.filter(k=>Object.hasOwn(widgets,k)):[],bannerStyle:Object.hasOwn(colors,x.bannerStyle)?x.bannerStyle:'Cyber'}}
+function apply(){app.style.setProperty('--exp-accent',colors[prefs.theme]);app.classList.toggle('exp-compact',prefs.compact);app.classList.toggle('exp-still',!prefs.animations);
+ for(const k of prefs.order){const n=stats.querySelector('[data-exp-widget="'+k+'"]');if(n){stats.append(n);n.hidden=prefs.hidden.includes(k)}}
+ const hero=$('mirageProfile')?.querySelector('.mp-hero');if(hero){hero.classList.add('exp-banner');hero.style.backgroundImage=banner&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(banner)?'linear-gradient(#04112377,#041123b8),url("'+banner+'")':'radial-gradient(ellipse at 20% 5%,'+colors[prefs.bannerStyle]+'66,transparent 58%),repeating-linear-gradient(130deg,#142c40 0px,#142c40 2px,#09192d 3px,#09192d 32px),linear-gradient(120deg,#132e48,#07152a)'}
+}
+async function save(next=prefs,newBanner=null,change=false){const id=uid;if(!id||!permitted())throw Error('Nicht angemeldet');if(!loaded)throw Error('Einstellungen werden noch geladen. Bitte erneut versuchen.');const normalized=normalize(next);await rpc('mirage_exp_save',{p_settings:normalized,p_banner:newBanner,p_change_banner:change});if(uid!==id)return;prefs=normalized;if(change)banner=newBanner;apply()}
+async function sync(){const id=permitted()?user.id:null;if(id!==uid){uid=id;prefs=defaults();banner=null;loaded=false;feedBody.replaceChildren();apply();if(id){try{const d=await rpc('mirage_exp_preferences');if(uid!==id)return;prefs=normalize(d.settings);banner=d.banner||null;loaded=true;apply();refreshFeed()}catch(e){if(uid===id){loaded=true;feedBody.textContent='Aktivitätsfeed nicht verfügbar.'}}}}}
+async function refreshFeed(){if(!uid||!permitted())return;const id=uid;try{const list=await rpc('mirage_exp_feed');if(id!==uid||!permitted())return;feedBody.replaceChildren();for(const x of (list||[]).slice(0,5)){const line=el('div',(x.alias||'Mitglied')+' · '+({INSERT:'Termin erstellt',UPDATE:'Termin bearbeitet',DELETE:'Termin gelöscht','event.created':'Termin erstellt','event.updated':'Termin bearbeitet','event.deleted':'Termin gelöscht'}[x.action]||'Kalenderaktion'),feedBody);line.className='exp-feed-line';el('small',fmt(x.at),line).className='exp-muted'}if(!feedBody.children.length)el('p','Keine dokumentierten Kalenderaktivitäten.',feedBody)}catch(e){if(id===uid)feedBody.textContent='Aktivitätsfeed nicht verfügbar.'}}
+setInterval(sync,600);setInterval(refreshFeed,30000);
+setInterval(()=>{if(permitted())noticesValue.textContent=$('pnCount')?.textContent||'0'},800);
+window.mirageExpSettings=parent=>{
+ const c=card(parent,'Designcenter & Dashboard');const status=el('p','',c);const draft=normalize(prefs);
+ const theme=select(c,'Akzentfarbe',Object.entries(colors).map(([v,col])=>[v,v]));theme.value=draft.theme;const t=tools(c);const anim=check(t,'Animationen',draft.animations),compact=check(t,'Kompaktmodus',draft.compact);
+ const bs=select(c,'Automatischer Cyber-Profilbanner',Object.keys(colors).map(k=>[k,k]));bs.value=draft.bannerStyle;
+ const area=el('div',null,c);function reorder(){area.replaceChildren();for(const k of draft.order){const row=tools(area);const ch=check(row,widgets[k],!draft.hidden.includes(k));ch.onchange=()=>{draft.hidden=draft.hidden.filter(x=>x!==k);if(!ch.checked)draft.hidden.push(k)};const up=btn(row,'↑',()=>{const i=draft.order.indexOf(k);[draft.order[i-1],draft.order[i]]=[draft.order[i],draft.order[i-1]];reorder()});up.disabled=draft.order[0]===k;const down=btn(row,'↓',()=>{const i=draft.order.indexOf(k);[draft.order[i+1],draft.order[i]]=[draft.order[i],draft.order[i+1]];reorder()});down.disabled=draft.order.at(-1)===k}}reorder();
+ const collect=()=>({...draft,theme:theme.value,animations:anim.checked,compact:compact.checked,bannerStyle:bs.value});
+ const saveBtn=btn(c,'Einstellungen speichern',async()=>{saveBtn.disabled=true;try{await save(collect());status.textContent='Gespeichert.'}catch(e){status.textContent=e.message}finally{saveBtn.disabled=false}});
+ const bannerInput=label(c,'Eigenes Profilbanner (JPG, PNG, WEBP)','file');bannerInput.accept='image/jpeg,image/png,image/webp';
+ bannerInput.onchange=async()=>{const file=bannerInput.files[0];if(!file)return;try{if(file.size>5*1024*1024||!['image/jpeg','image/png','image/webp'].includes(file.type))throw Error('Bitte Bilddatei bis 5 MB wählen.');const bitmap=await createImageBitmap(file);const canvas=document.createElement('canvas');canvas.width=1000;canvas.height=360;const ctx=canvas.getContext('2d'),scale=Math.max(1000/bitmap.width,360/bitmap.height);ctx.drawImage(bitmap,(1000-bitmap.width*scale)/2,(360-bitmap.height*scale)/2,bitmap.width*scale,bitmap.height*scale);bitmap.close();const jpg=canvas.toDataURL('image/jpeg',.78);if(jpg.length>500000)throw Error('Banner nach Komprimierung zu groß.');await save(collect(),jpg,true);status.textContent='Profilbanner gespeichert.'}catch(e){status.textContent=e.message}finally{bannerInput.value=''}};
+ btn(c,'Automatischen Banner verwenden',async()=>{try{await save(collect(),null,true);status.textContent='Automatischer Banner gespeichert.'}catch(e){status.textContent=e.message}});
+ apply();
+};
+window.mirageExpProfile=async parent=>{
+ const id=user.id,c=card(parent,'Digitaler Teamausweis');const info=el('div','Lade Ausweis …',c);apply();
+ try{const x=await rpc('mirage_exp_my_card');if(!c.isConnected||user?.id!==id||!permitted())return;info.replaceChildren();const a=el('div',null,info);a.className='exp-id';const head=el('div',null,a);head.className='exp-id-head';el('strong','M I R A G E',head);el('span','◆',head);el('small','DIGITAL TEAM IDENTIFICATION',a).className='exp-muted';const main=el('div',null,a);main.className='exp-id-main';const avatar=el('div',(alias||'?').slice(0,1),main);avatar.className='avatar';avatar.dataset.maId=id;avatar.dataset.maName=alias;window.mirageStudioPaint?.(avatar,id,alias);const meta=el('div',null,main);el('h2',alias||'Teammitglied',meta);meta.append(multiBadges(owner?['eigentuemer']:[...new Set([role,...(ban?.extra_roles||[])])],false));el('small','IC-ID',meta);el('div',x.ic_id||'Noch nicht vergeben',meta).className='exp-id-code';el('p','● Aktives Mitglied · Ausweis gültig',a).className='exp-good';
+ const j=card(parent,'Dienstjubiläen');const joined=x.joined_on||x.registration?.slice(0,10);el('p',(x.joined_on?'Teambeitritt: ':'Registrierung (vorläufiger Eintritt): ')+day(joined),j);
+ if(joined){const now=iso(new Date()),d=new Date(joined+'T12:00:00Z'),n=new Date(now+'T12:00:00Z');let months=(n.getUTCFullYear()-d.getUTCFullYear())*12+n.getUTCMonth()-d.getUTCMonth();if(n.getUTCDate()<d.getUTCDate())months--;months=Math.max(0,months);el('p',Math.max(0,Math.floor((n-d)/86400000))+' Tage Teamzugehörigkeit'+(x.joined_on?'':' (Näherung)'),j);const g=el('div',null,j);g.className='exp-medals';for(const [m,title] of [[1,'1 Monat'],[3,'3 Monate'],[6,'6 Monate'],[12,'1 Jahr'],[24,'2 Jahre'],[36,'3 Jahre']]){const n=el('div','🏅 '+title,g);n.className='exp-medal'+(months>=m?' earned':'');el('small',months>=m?'Erreicht':'Noch nicht erreicht',n).style.display='block'}}
+ const awards=card(parent,'Auszeichnungen');for(const r of x.awards||[]){const n=card(awards,'🏆 '+r.title);el('p',r.reason,n);el('small','Verliehen von '+r.by+' · '+fmt(r.created_at),n).className='exp-muted'}if(!x.awards?.length)el('p','Noch keine Auszeichnungen erhalten.',awards);
+ }catch(e){if(c.isConnected)info.textContent='Ausweis nicht verfügbar: '+e.message}
+};
+function dialog(title){const d=el('dialog',null,document.body);d.className='exp-dialog';el('h2',title,d);d.addEventListener('close',()=>d.remove());return d}
+window.mirageExpAdmin= (fields,entry,locked,record)=>{
+ const c=card(fields,'Digitaler Teamausweis');const ic=label(c,'IC-ID','text',record?.ic_id||'');ic.inputMode='numeric';ic.pattern='[0-9]{1,20}';ic.maxLength=20;const joined=label(c,'Teambeitritt','date',record?.joined_on||'');joined.max=iso(new Date());const own=owner&&entry.user_id===user.id;const msg=el('p','',c);const saveBtn=btn(c,'IC-ID / Eintritt speichern',async()=>{if(!permitted(2))return;saveBtn.disabled=true;try{await rpc('mirage_exp_identity',{p_user:entry.user_id,p_ic:ic.value.trim(),p_joined:joined.value||null});msg.textContent='Gespeichert.'}catch(e){msg.textContent=e.message}finally{saveBtn.disabled=false}});ic.disabled=joined.disabled=saveBtn.disabled=locked&&entry.user_id!==user.id;
+ if(permitted(4)){btn(c,'Auszeichnungen verwalten',()=>{const d=dialog('Auszeichnungen · '+(entry.alias||'Mitglied')),list=el('div',null,d),title=label(d,'Auszeichnung'),reason=el('textarea',null,d);reason.placeholder='Begründung';reason.maxLength=500;title.maxLength=100;const message=el('p','',d);async function load(){try{const rows=await rpc('mirage_exp_awards',{p_user:entry.user_id});if(!d.isConnected)return;list.replaceChildren();for(const a of rows){const n=card(list,a.title);el('p',a.reason,n);btn(n,'Entfernen',async()=>{if(!confirm('Auszeichnung entfernen?'))return;try{await rpc('mirage_exp_award_delete',{p_id:a.id});load()}catch(e){message.textContent=e.message}})}if(!rows.length)el('p','Keine Auszeichnungen.',list)}catch(e){message.textContent=e.message}}const add=btn(d,'Auszeichnung vergeben',async()=>{add.disabled=true;try{await rpc('mirage_exp_award',{p_user:entry.user_id,p_title:title.value,p_reason:reason.value});title.value=reason.value='';message.textContent='Vergeben.';load()}catch(e){message.textContent=e.message}finally{add.disabled=false}});add.disabled=locked&&!own;btn(d,'Schließen',()=>d.close());d.showModal();load()})}
+};
+
+// Wiederholung direkt im bestehenden Terminformular.
+const rep=el('details',null);rep.id='mirageRepeat';el('summary','Terminwiederholung',rep);$('eventCreatorInfo').before(rep);
+const unit=select(rep,'Wiederholen',[['none','Einmaliger Termin'],['day','Tage'],['week','Wochen'],['month','Monate'],['year','Jahre']]);
+const custom=el('div',null,rep);custom.id='mirageRepeatCustom';const step=label(custom,'Alle …','number','1');step.min=1;step.max=365;step.step=1;
+const days=tools(custom);const checks=['Mo','Di','Mi','Do','Fr','Sa','So'].map(t=>check(days,t,false));
+const monthMode=select(custom,'Monatliche Regel',[['date','Gleicher Kalendertag'],['weekday','Gleicher Wochentag und Monatsposition']]);
+const end=select(custom,'Ende',[['never','Ohne Enddatum'],['date','Bis Datum'],['count','Nach Anzahl']]);const endDate=label(custom,'Enddatum','date'),count=label(custom,'Anzahl Termine','number','10');count.min=1;count.max=1000;
+el('p','Termine werden 90 Tage im Voraus erzeugt. Nicht vorhandene Kalendertage werden übersprungen.',custom).className='exp-muted';
+const scope=select(rep,'Änderung / Löschung anwenden auf',[['one','Nur diesen Termin'],['future','Diesen und alle folgenden'],['all','Gesamte Serie']]);scope.parentElement.id='mirageRepeatScope';
+const info=el('p','',rep);info.className='exp-muted';
+function updateRepeat(){custom.hidden=unit.value==='none'||!!$('eventId').value;days.hidden=unit.value!=='week';days.style.display=days.hidden?'none':'';monthMode.parentElement.hidden=unit.value!=='month';endDate.parentElement.hidden=end.value!=='date';count.parentElement.hidden=end.value!=='count'}
+unit.onchange=end.onchange=updateRepeat;
+window.mirageExpOpenEvent=ev=>{rep.hidden=!!ev.id&&!ev.seriesId;rep.open=!!ev.seriesId;unit.parentElement.hidden=!!ev.id;scope.parentElement.hidden=!ev.seriesId;scope.value='one';unit.value='none';step.value='1';end.value='never';endDate.value='';count.value='10';monthMode.value='date';const wd=(new Date($('eventDate').value+'T12:00:00Z').getUTCDay()+6)%7;checks.forEach((c,i)=>c.checked=i===wd);info.textContent=ev.seriesId?'Serientermin · Datumsänderungen gelten nur für einzelne Termine. Die Wiederholungsregel selbst bleibt unverändert.':'';updateRepeat()};
+window.mirageExpEventSave=async(id,item)=>{try{const event=events.find(e=>String(e.id)===id);if(id&&event?.seriesId){await rpc('mirage_series_change',{p_event_id:id,p_scope:scope.value,p_event:item,p_delete:false});return {error:null}}if(!id&&unit.value!=='none'){const weekdays=checks.map((c,i)=>c.checked?i+1:null).filter(Boolean);if(!Number.isInteger(+step.value)||+step.value<1||+step.value>365||unit.value==='week'&&!weekdays.length||end.value==='date'&&!endDate.value||end.value==='count'&&(!Number.isInteger(+count.value)||+count.value<1||+count.value>1000))throw Error('Bitte Wiederholungsregel vollständig auswählen.');await rpc('mirage_series_create',{p_event:item,p_unit:unit.value,p_step:+step.value,p_days:weekdays,p_month_mode:monthMode.value,p_end:end.value==='date'?endDate.value:null,p_count:end.value==='count'?+count.value:null});return {error:null}}return null}catch(e){return {error:e}}};
+window.mirageExpEventDelete=async id=>{if(!events.find(e=>String(e.id)===id)?.seriesId)return null;try{await rpc('mirage_series_change',{p_event_id:id,p_scope:scope.value,p_event:null,p_delete:true});return {error:null}}catch(e){return {error:e}}};
+
+// Verschiebungsanträge: Zugriff und Entscheidung werden serverseitig kontrolliert.
+const moveBtn=btn(null,'↔ Terminverschiebungen',openMoves);moveBtn.id='mirageMoveBtn';moveBtn.hidden=true;$('mirageTabCalendar').after(moveBtn);
+const movePanel=el('section',null,app);movePanel.id='mirageMove';movePanel.className='panel';movePanel.hidden=true;let moveUser=null,moveEpoch=0,moveOffset=0;
+function closeMoves(){moveEpoch++;moveUser=null;movePanel.hidden=true;movePanel.replaceChildren();moveBtn.removeAttribute('aria-current')}
+nav.addEventListener('click',e=>{const n=e.target.closest('button');if(n&&n!==moveBtn&&!n.classList.contains('mg-heading'))closeMoves()},true);$('mirageDashboardLink')?.addEventListener('click',closeMoves);$('mpHeaderAvatar')?.addEventListener('click',closeMoves);
+function openMoves(){if(!permitted())return;closeMoves();moveUser=user.id;moveOffset=0;for(const id of ['mirageCalendarContent','mirageProtocolCenter','adminPanel','logsPanel','systemPanel','mirageHR','mirageTickets','pnOwner'])if($(id))$(id).style.display='none';for(const id of ['mirageManagement','mirageProfile','mirageOrg','mirageTeamStats','mirageWeekly'])if($(id))$(id).hidden=true;for(const n of nav.querySelectorAll('button'))n.removeAttribute('aria-current');moveBtn.setAttribute('aria-current','page');movePanel.hidden=false;loadMoves()}
+async function loadMoves(){const id=moveUser,v=++moveEpoch;movePanel.replaceChildren();el('h1','Terminverschiebungen',movePanel);const t=tools(movePanel);btn(t,'Aktualisieren',loadMoves);const msg=el('p','Lade Anträge …',movePanel);try{const rows=await rpc('mirage_move_list',{p_offset:moveOffset});if(v!==moveEpoch||user?.id!==id||!permitted())return;msg.textContent=rows.length?'':'Keine Anträge auf dieser Seite.';for(const r of rows){const c=card(movePanel,r.event_title);const states={pending:'Wartet auf Freigabe',approved:'Genehmigt',rejected:'Abgelehnt',withdrawn:'Zurückgezogen'};el('strong',states[r.status],c).className=r.status==='approved'?'exp-good':r.status==='pending'?'exp-warn':'exp-bad';el('p',r.requester_alias+' · '+fmt(r.created_at),c);el('p','Bisher: '+day(r.old_date)+' · '+r.old_start.slice(0,5)+' – '+r.old_end.slice(0,5),c);el('p','Vorschlag: '+day(r.new_date)+' · '+r.new_start.slice(0,5)+' – '+r.new_end.slice(0,5),c);el('p',r.reason,c);const a=tools(c);const can=accessLevel()>=2||(accessLevel()>=1&&r.creator===id);if(r.status==='pending'){const act=async decision=>{if(!confirm(states[decision]+' – bestätigen?'))return;try{await rpc('mirage_move_decide',{p_id:r.id,p_decision:decision});await loadEvents();renderCalendar();if(moveUser===id)loadMoves()}catch(e){msg.textContent=e.message}};if(can){btn(a,'Genehmigen',()=>act('approved')).className='exp-good';btn(a,'Ablehnen',()=>act('rejected')).className='exp-bad'}if(r.requester===id)btn(a,'Zurückziehen',()=>act('withdrawn'))}}const p=tools(movePanel);btn(p,'Neuere',()=>{moveOffset=Math.max(0,moveOffset-50);loadMoves()}).disabled=moveOffset===0;btn(p,'Ältere',()=>{moveOffset+=50;loadMoves()}).disabled=rows.length<50}catch(e){if(v===moveEpoch)msg.textContent='Anträge nicht verfügbar: '+e.message}}
+window.mirageExpMoveAction=(actions,ev)=>{if(!permitted()||!ev||ev.date<iso(new Date()))return;btn(actions,'↔ Terminverschiebung beantragen',()=>{const d=dialog('Terminverschiebung · '+ev.title);el('p','Bisher: '+day(ev.date)+' · '+ev.start+' – '+ev.end,d);const date=label(d,'Alternatives Datum','date',ev.date);date.min=iso(new Date());const start=label(d,'Beginn','time',ev.start),end=label(d,'Ende','time',ev.end);el('label','Begründung',d);const reason=el('textarea',null,d);reason.maxLength=500;const msg=el('p','',d);const send=btn(d,'Antrag absenden',async()=>{send.disabled=true;try{if(!date.value||!start.value||!end.value||end.value<=start.value||!reason.value.trim())throw Error('Bitte Datum, Uhrzeit und Begründung ausfüllen.');await rpc('mirage_move_create',{p_event:String(ev.id),p_date:date.value,p_start:start.value,p_end:end.value,p_reason:reason.value});d.close();moveBtn.click()}catch(e){msg.textContent=e.message;send.disabled=false}});btn(d,'Abbrechen',()=>d.close());d.showModal()})};
+setInterval(()=>{moveBtn.hidden=!permitted();if(moveUser&&(!permitted()||user?.id!==moveUser))closeMoves()},500);
+})();
+</script>
+
 </body>
 </html>
-
-
