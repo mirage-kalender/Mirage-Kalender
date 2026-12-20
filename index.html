@@ -887,6 +887,47 @@ function setPermissions(data){
   owner=isOwner()&&approved===true&&!activeBan(ban);
 }
 
+// Freiwillige TOTP-MFA: vor Freigabeprüfung und vor periodischem Wiedereinblenden.
+let mirageMfaDialog=null;
+function mirageCloseMfa(){if(mirageMfaDialog){mirageMfaDialog.close();mirageMfaDialog.remove();mirageMfaDialog=null}}
+async function mirageMfaGate(){
+  if(!user||recovery)return false;
+  const id=user.id,version=authVersion;
+  if(mirageMfaDialog?.open)return false;
+  try{
+    const {data,error}=await db.auth.mfa.getAuthenticatorAssuranceLevel();
+    if(error)throw error;
+    if(user?.id!==id||version!==authVersion)return false;
+    if(data.nextLevel!=='aal2'||data.currentLevel==='aal2')return true;
+    approved=false;owner=false;hidePanels();
+    const f=await db.auth.mfa.listFactors();if(f.error)throw f.error;
+    if(user?.id!==id||version!==authVersion)return false;
+    if(mirageMfaDialog?.open)return false;
+    const dialog=document.createElement('dialog');mirageMfaDialog=dialog;dialog.className='mirage-sec-dialog';
+    document.body.append(dialog);
+    const el=(tag,t,p=dialog)=>{const n=document.createElement(tag);if(t!=null)n.textContent=t;p.append(n);return n};
+    el('h2','🔐 Zwei-Faktor-Anmeldung');el('p','Gib den sechsstelligen Code deiner Authenticator-App ein.');
+    const form=el('form',null);const factor=el('select',null,form);factor.setAttribute('aria-label','Authenticator');
+    for(const x of (f.data.totp||[]).filter(x=>x.status==='verified')){const o=el('option',x.friendly_name||'Authenticator',factor);o.value=x.id}
+    const input=el('input',null,form);input.type='text';input.inputMode='numeric';input.autocomplete='one-time-code';input.pattern='[0-9]{6}';input.maxLength=6;input.required=true;input.placeholder='000000';input.setAttribute('aria-label','Authenticator-Code');
+    const submit=el('button','Bestätigen',form);submit.type='submit';submit.disabled=!factor.options.length;
+    const msg=el('p',factor.options.length?'':'Kein unterstützter TOTP-Faktor verfügbar. Bitte an die Kontoverwaltung wenden.');
+    msg.setAttribute('role','status');
+    const cancel=el('button','Abmelden');cancel.type='button';cancel.onclick=async()=>{try{await logout();mirageCloseMfa()}catch(e){msg.textContent=e.message}};
+    dialog.addEventListener('cancel',e=>e.preventDefault());
+    form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;try{
+      const {error}=await db.auth.mfa.challengeAndVerify({factorId:factor.value,code:input.value.trim()});if(error)throw error;
+      if(user?.id!==id||version!==authVersion)return;
+      input.value='';mirageCloseMfa();await enterCalendar();
+    }catch(e){msg.textContent='Bestätigung fehlgeschlagen: '+e.message;input.value=''}finally{submit.disabled=false}};
+    dialog.showModal();return false;
+  }catch(e){
+    if(user?.id!==id||version!==authVersion)return false;
+    approved=false;owner=false;showAuth('Sicherheitsprüfung fehlgeschlagen: '+e.message+' – bitte erneut anmelden.');
+    return false;
+  }
+}
+
 async function enterCalendar(){
   if(!user||entering||recovery)return;
 
@@ -894,6 +935,7 @@ async function enterCalendar(){
   const version=authVersion;
 
   try{
+    if(!await mirageMfaGate())return;
     const p=await getPermissions();
 
     if(version!==authVersion||!user)return;
@@ -939,6 +981,7 @@ async function checkPermissions(){
   checking=true;
 
   try{
+    if(!await mirageMfaGate())return;
     const oldRole=accessLevel();
     const wasHidden=$('calendarApp').style.display==='none';
 
@@ -2214,6 +2257,7 @@ async function init(){
     if(recovery)return;
 
     if(event==='SIGNED_OUT'){
+      mirageCloseMfa();
       authVersion++;
 
       user=null;
@@ -5388,7 +5432,7 @@ function row(text,parent=body){const n=el('div',text,parent);n.className='mp-row
 function build(){panel.replaceChildren();el('h1','Mein Profil',panel);const hero=el('div',null,panel);hero.className='mp-hero';el('small','MIRAGE · PROFILCENTER',hero);heroAvatar=el('div',initials(),hero);heroAvatar.className='avatar';paint(heroAvatar);const dot=el('span',null,heroAvatar);dot.className='mp-presence';dot.setAttribute('aria-hidden','true');el('h2',alias||'Alias noch nicht vergeben',hero);if(owner){const crown=el('span','♛ EIGENTÜMER',hero);crown.className='mp-owner-crown'}else hero.append(multiBadges([...new Set([role,...(ban?.extra_roles||[])])],false));hero.append(deptBadges(user.id));statusLine=el('p','',hero);el('small','Registriert seit '+(user.created_at?new Date(user.created_at).toLocaleDateString('de-DE'):'–'),hero);const grid=el('div',null,panel);grid.className='mp-grid';counts={};for(const [k,t] of [['days','Tage seit Registrierung'],['rsvp','Termin-Zusagen'],['tickets','Eigene Tickets'],['upcoming','Anstehende Zusagen']]){const c=el('div',null,grid);counts[k]=el('strong','–',c);el('span',t,c)}const tabs=el('div',null,panel);tabs.className='mp-tabs';for(const t of ['Übersicht','Sicherheit','Einstellungen'])button(tabs,t,()=>{tab=t;draw();for(const n of tabs.children)n.setAttribute('aria-pressed',String(n.textContent===t))}).setAttribute('aria-pressed',String(t===tab));body=el('div',null,panel);notice=el('p','',panel);draw();updateStats()}
 function updateStats(){if(!active)return;for(const k in counts)counts[k].textContent=stats[k]??'–';statusLine.textContent=localStatus()==='online'?'● Online':'● Inaktiv';statusLine.style.color=localStatus()==='online'?'#4ade80':'#fbbf24';heroAvatar.querySelector('.mp-presence')?.classList.toggle('away',localStatus()!=='online')}
 function draw(){body.replaceChildren();if(tab==='Übersicht'){row('Alias: '+(alias||'–'));row('Rollen und Alias werden durch die Verwaltung vergeben.');for(const [label,id,min] of [['Meine Personalakte','hrFile',1],['Meine Abwesenheiten','hrAbs',0],['Meine Tickets','ticketNav',1],['Meine Termine','mirageTabCalendar',0]])if(accessLevel()>=min){const n=row(null);button(n,label+' →',()=>$(id)?.click())}const n=row(null);el('h3','Eigene sichtbare Personalakteneinträge',n);if(accessLevel()<1)el('p','Nicht verfügbar für Zuschauer.',n);else ownEntries(n);}
-else if(tab==='Sicherheit'){row('E-Mail: '+(user.email||'–'));row('Aktuelle Sitzung: angemeldet');const n=row(null);el('h3','Passwort ändern',n);const f=el('form',null,n);const a=el('input',null,f);a.type='password';a.autocomplete='new-password';a.placeholder='Neues Passwort (mind. 8 Zeichen)';a.required=true;a.minLength=8;a.setAttribute('aria-label','Neues Passwort');const c=el('input',null,f);c.type='password';c.autocomplete='new-password';c.placeholder='Passwort wiederholen';c.required=true;c.setAttribute('aria-label','Passwort wiederholen');const submit=el('button','Passwort speichern',f);submit.type='submit';const msg=el('p','',f);f.onsubmit=async e=>{e.preventDefault();if(!allowed()||a.value!==c.value){msg.textContent='Passwörter stimmen nicht überein.';return}submit.disabled=true;try{const {error}=await db.auth.updateUser({password:a.value});if(error)throw error;a.value=c.value='';msg.textContent='Passwort geändert.'}catch(e){msg.textContent=e.message}finally{submit.disabled=false}};button(body,'Abmelden',()=>$('logoutBtn').click())}
+else if(tab==='Sicherheit'){row('E-Mail: '+(user.email||'–'));row('Aktuelle Sitzung: angemeldet');const n=row(null);el('h3','Passwort ändern',n);const f=el('form',null,n);const a=el('input',null,f);a.type='password';a.autocomplete='new-password';a.placeholder='Neues Passwort (mind. 8 Zeichen)';a.required=true;a.minLength=8;a.setAttribute('aria-label','Neues Passwort');const c=el('input',null,f);c.type='password';c.autocomplete='new-password';c.placeholder='Passwort wiederholen';c.required=true;c.setAttribute('aria-label','Passwort wiederholen');const submit=el('button','Passwort speichern',f);submit.type='submit';const msg=el('p','',f);f.onsubmit=async e=>{e.preventDefault();if(!allowed()||a.value!==c.value){msg.textContent='Passwörter stimmen nicht überein.';return}submit.disabled=true;try{const {error}=await db.auth.updateUser({password:a.value});if(error)throw error;a.value=c.value='';msg.textContent='Passwort geändert.'}catch(e){msg.textContent=e.message}finally{submit.disabled=false}};button(body,'Abmelden',()=>$('logoutBtn').click());window.mirageOwnSecurity?.(body)}
 else{el('h2','Mirage Avatar Studio',body);el('p','Dein Alias wird automatisch in das Cyberpunk-Motiv integriert.',body);const random=button(body,'Neues Profilbild generieren',()=>window.mirageStudioRandom(random));el('p','',body);window.miragePhotoControls(body);const n=row(null);button(n,'Benachrichtigungseinstellungen öffnen',()=>{if($('pnBox').hidden)$('pnBell').click();const x=[...$('pnBox').querySelectorAll('button')].find(x=>/einstellungen/i.test(x.textContent));if(x)x.click()});const m=row(null);button(m,'Navigation ein-/ausklappen',()=>$('mirageNavToggle').click());el('p','Avatar-Auswahl wird in deinem Konto gespeichert. Navigationskategorien bleiben gerätebezogen.',body)}}
 async function ownEntries(n){const v=epoch,id=uid;try{const {data,error}=await db.from('mirage_personnel_entries').select('category,subject,body,created_at').eq('user_id',id).eq('visible',true).order('created_at',{ascending:false}).limit(20);if(v!==epoch||!active||uid!==id||!n.isConnected)return;if(error)throw error;for(const a of data||[]){el('strong',a.category+' · '+a.subject,n);el('p',a.body,n)}if(!data?.length)el('p','Keine sichtbaren Einträge.',n)}catch(e){if(n.isConnected)el('p','Einträge nicht verfügbar.',n)}}
 async function saveTheme(t){if(!allowed()||busy)return;busy=true;const id=uid;try{const {error}=await db.from('mirage_profile_preferences').upsert({user_id:id,avatar_theme:t});if(error)throw error;if(uid!==id)return;theme=t;paint(headerAvatar);if(active){paint(heroAvatar);draw();notice.textContent='Avatar gespeichert.'}}catch(e){if(active&&uid===id)notice.textContent='Speichern fehlgeschlagen: '+e.message}finally{busy=false}}
@@ -5496,6 +5540,175 @@ async function loadDetail(){const v=epoch,id=uid,s=selected,d=++detailRequest,bo
 function exportCSV(){if(accessLevel()!==5)return;const safe=v=>'"'+String(v??'').replace(/^[\s]*[=+\-@]/,"'$&").replace(/"/g,'""')+'"';const lines=[['Alias','Rollen','Abteilungen','Aktivitäten','Tätigkeit','Anzahl'],...filtered().flatMap(r=>{const entries=Object.entries(r.counts||{}).filter(([k])=>!kindFilter.value||k===kindFilter.value);return (entries.length?entries:[['',0]]).map(([k,n])=>[r.alias,r.roles.map(x=>roleNames[x]||x).join(', '),r.departments.map(x=>deptLabels[x]?.[0]||x).join(', '),count(r),k?label(k):'',n])})];const url=URL.createObjectURL(new Blob(['\ufeff'+lines.map(l=>l.map(safe).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=el('a',null,document.body);a.href=url;a.download='Mirage_Teamstatistik.csv';a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}setInterval(()=>{b.hidden=!allowed();if(uid&&(!allowed()||user?.id!==uid))close()},500);setInterval(()=>{if(uid)refresh()},30000);
 })();
 </script>
+<style id="mirage-report-security-css">
+#mirageWeekly[hidden],#mirageWeeklyBtn[hidden]{display:none!important}
+#calendarApp #mirageWeekly:not([hidden]){display:block!important;grid-column:1/-1;width:100%;max-width:none;min-width:0;box-sizing:border-box;align-self:start;padding:clamp(12px,2vw,26px)}
+.mrs-card{background:linear-gradient(145deg,#132c44,#0b1c2f);border:1px solid #355671;border-radius:14px;padding:16px;margin:12px 0;min-width:0;overflow-wrap:anywhere}
+.mrs-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px;margin:12px 0}
+.mrs-grid>.mrs-card{margin:0}.mrs-value{display:block;font-size:clamp(22px,3vw,34px);color:#92dcff;font-weight:750;font-variant-numeric:tabular-nums}
+.mrs-tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}.mrs-tools>*{max-width:100%;min-width:0}
+.mrs-card select,.mrs-card input,#mirageWeekly select,#mirageWeekly input,.mirage-sec-dialog input,.mirage-sec-dialog select{background:#09192b;color:#f0f8ff;border:1px solid #416782;border-radius:9px;padding:10px;max-width:100%;box-sizing:border-box}
+.mrs-card button,.mrs-tools button,.mirage-sec-dialog button{white-space:normal;min-height:38px}
+.mrs-row{display:flex;gap:12px;align-items:center;justify-content:space-between;border-top:1px solid #324c63;padding:12px 0;min-width:0}
+.mrs-row>*{min-width:0}.mrs-row strong{overflow-wrap:anywhere}.mrs-row .mrs-value{font-size:20px;flex-shrink:0}
+.mrs-muted{color:#a8bed0;font-size:13px}.mrs-good{color:#4ade80}.mrs-warn{color:#fbbf24}.mrs-bad{color:#fb7185}
+.mrs-bar{height:8px;background:#253d54;border-radius:20px;overflow:hidden;margin:7px 0 12px}.mrs-bar>div{height:100%;background:linear-gradient(90deg,#297bde,#74d8fc);border-radius:20px}
+.mirage-sec-dialog{background:#11273d;color:#eef8ff;border:1px solid #5b9bc3;border-radius:18px;padding:24px;width:min(460px,90vw);box-sizing:border-box;max-height:90vh;overflow:auto;box-shadow:0 12px 55px #0009}
+.mirage-sec-dialog::backdrop{background:#020a14dd;backdrop-filter:blur(8px)}.mirage-sec-dialog form{display:grid;gap:12px;margin:16px 0}
+.mrs-qr{background:white;padding:10px;max-width:190px;height:auto;display:block;margin:12px 0}.mrs-secret{user-select:all;word-break:break-all}
+@media(max-width:600px){.mrs-row{align-items:flex-start;flex-wrap:wrap}.mrs-tools>*{flex:1 1 130px}}
+</style>
+<script id="mirage-report-security-js">
+(()=>{
+'use strict';
+const app=$('calendarApp'),nav=$('mirageSidebar').querySelector('nav');
+const el=(tag,t,p)=>{const n=document.createElement(tag);if(t!=null)n.textContent=t;if(p)p.append(n);return n};
+const button=(p,t,fn)=>{const n=el('button',t,p);n.type='button';n.onclick=fn;return n};
+const card=(p,title)=>{const n=el('section',null,p);n.className='mrs-card';if(title)el('h3',title,n);return n};
+const tools=p=>{const n=el('div',null,p);n.className='mrs-tools';return n};
+const date=d=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
+const shift=(d,n)=>{const x=new Date(d+'T12:00:00Z');x.setUTCDate(x.getUTCDate()+n);return x.toISOString().slice(0,10)};
+const monday=d=>shift(d,-((new Date(d+'T12:00:00Z').getUTCDay()+6)%7));
+const fmt=x=>x?new Date(x).toLocaleString('de-DE',{timeZone:'Europe/Berlin'}):'–';
+const dayFmt=x=>new Date(x+'T12:00:00Z').toLocaleDateString('de-DE',{timeZone:'Europe/Berlin'});
+const roles={eigentuemer:'Eigentümer',projektleitung:'Projektleitung',serverleitung:'Serverleitung',team_verwaltung:'Team-Verwaltung',administrator:'Administrator',zuschauer:'Zuschauer'};
+const kinds={mirage_events:'Kalender',event:'Kalender',events:'Kalender',mirage_event_rsvps:'Teilnahmen',mirage_protocols:'Protokolle',mirage_protocol_items:'Protokollaufgaben',mirage_tickets:'Tickets',mirage_ticket_messages:'Ticketantworten',mirage_user_roles:'Benutzerverwaltung',mirage_departments:'Abteilungen',mirage_personnel_entries:'Personalakten',mirage_absences:'Abwesenheiten',mirage_personal_notifications:'Mitteilungen'};
+const actions={INSERT:'Erstellt',UPDATE:'Bearbeitet',DELETE:'Gelöscht',create:'Erstellt',reply:'Beantwortet',take:'Übernommen',delete:'Gelöscht','event.created':'Termin erstellt','event.updated':'Termin bearbeitet','event.deleted':'Termin gelöscht'};
+const kindLabel=k=>{const [e,a]=k.split(' / ');return (kinds[e]||e)+' · '+(actions[a]||a||'Aktion')};
+const rpc=async(name,args)=>{const {data,error}=await db.rpc(name,args);if(error)throw error;return data};
+const permitted=n=>accessLevel()>=n&&app.style.display!=='none';
+const option=(p,v,t)=>{const n=el('option',t,p);n.value=v;return n};
+const metric=(p,t,v)=>{const c=card(p);el('strong',String(v),c).className='mrs-value';el('span',t,c);return c};
+const line=(p,t,v)=>{const n=el('div',null,p);n.className='mrs-row';el('strong',t,n);el('span',String(v??'–'),n);return n};
+const bar=(p,t,v,max)=>{line(p,t,v);const n=el('div',null,p);n.className='mrs-bar';el('div',null,n).style.width=Math.min(100,100*Number(v)/Math.max(1,Number(max)))+'%'};
+const b=button(null,null,open);b.id='mirageWeeklyBtn';b.hidden=true;b.title='Wochenberichte';
+b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><span>Wochenberichte</span>';
+$('mirageTeamStatsBtn').after(b);
+const panel=el('section',null,app);panel.id='mirageWeekly';panel.className='panel';panel.hidden=true;
+let uid=null,epoch=0,request=0,offset=0,archive,body,status,chooser,selected='',current=null;
+function close(){uid=null;epoch++;request++;panel.hidden=true;panel.replaceChildren();b.removeAttribute('aria-current');current=null}
+nav.addEventListener('click',e=>{const x=e.target.closest('button');if(x&&x!==b&&!x.classList.contains('mg-heading'))close()},true);
+$('mirageDashboardLink')?.addEventListener('click',close);$('mpHeaderAvatar')?.addEventListener('click',close);
+const valid=(v,id)=>epoch===v&&uid===id&&user?.id===id&&permitted(2);
+function open(){
+ if(!permitted(2))return;close();uid=user.id;offset=0;selected='';
+ for(const id of ['mirageCalendarContent','mirageProtocolCenter','adminPanel','logsPanel','systemPanel','mirageHR','mirageTickets','pnOwner'])if($(id))$(id).style.display='none';
+ for(const id of ['mirageManagement','mirageProfile','mirageOrg','mirageTeamStats'])if($(id))$(id).hidden=true;
+ for(const x of nav.querySelectorAll('button'))x.removeAttribute('aria-current');
+ b.setAttribute('aria-current','page');panel.hidden=false;
+ el('h1','Wochenberichte',panel);el('p','Automatisch montags um 00:05 Uhr · Europe/Berlin',panel);
+ status=el('p','Zeitplan wird geprüft …',panel);status.setAttribute('role','status');
+ const t=tools(panel);button(t,'Aktualisieren',()=>loadArchive());if(accessLevel()===5){
+ const input=el('input',null,t);input.type='date';input.setAttribute('aria-label','Montag der Berichtswoche');input.value=shift(monday(date(new Date())),-7);input.max=input.value;
+ const generate=button(t,'Bericht erstellen',async()=>{if(!permitted(5))return;const v=epoch,id=uid;generate.disabled=true;try{
+ const yes=await rpc('mirage_weekly_generate',{p_week:input.value});if(!valid(v,id))return;selected=input.value;offset=0;await loadArchive();if(valid(v,id))status.textContent=yes?'Bericht erstellt.':'Bericht liegt bereits im Archiv.';
+ }catch(e){if(valid(v,id))status.textContent='Erstellung nicht möglich: '+e.message}finally{generate.disabled=false}});
+ button(t,'CSV exportieren',()=>{if(permitted(5)&&current)exportReport(current)});
+ }
+ archive=card(panel,'Berichtsarchiv');body=el('div',null,panel);loadArchive();
+}
+async function loadArchive(){
+ if(!uid||!permitted(2))return;
+ const v=epoch,id=uid,r=++request;archive.querySelectorAll(':scope > :not(h3)').forEach(x=>x.remove());el('p','Lade Berichte …',archive);body.replaceChildren();current=null;
+ const [list,s]=await Promise.allSettled([rpc('mirage_weekly_list',{p_offset:offset}),rpc('mirage_weekly_status')]);
+ if(!valid(v,id)||r!==request)return;
+ if(s.status==='fulfilled'){const x=s.value;status.textContent=x.enabled?'● Automatische Erstellung eingerichtet'+(x.last_result?' · letzter Job: '+x.last_result+' · '+fmt(x.last_run):' · noch kein protokollierter Lauf'):'● Automatik nicht eingerichtet – Cron in Supabase aktivieren.';status.className=x.enabled?'mrs-good':'mrs-warn'}else{status.textContent='Zeitplan nicht prüfbar: '+s.reason.message;status.className='mrs-warn'}
+ archive.querySelectorAll(':scope > :not(h3)').forEach(x=>x.remove());
+ if(list.status==='rejected'){el('p','Archiv nicht verfügbar: '+list.reason.message,archive);return}
+ const items=list.value||[],t=tools(archive);chooser=el('select',null,t);chooser.setAttribute('aria-label','Bericht auswählen');
+ for(const a of items)option(chooser,a.week_start,dayFmt(a.week_start)+' – '+dayFmt(shift(a.week_start,6))+' · '+a.total+' Aktivitäten');
+ button(t,'Neuere',()=>{offset=Math.max(0,offset-50);selected='';loadArchive()}).disabled=offset===0;
+ button(t,'Ältere',()=>{offset+=50;selected='';loadArchive()}).disabled=items.length<50;
+ if(!items.length){el('p','Keine Berichte auf dieser Seite. Der erste Bericht wird nach dem nächsten erfolgreichen Cron-Lauf verfügbar.',archive);return}
+ if(!items.some(x=>x.week_start===selected))selected=items[0].week_start;chooser.value=selected;
+ chooser.onchange=()=>{selected=chooser.value;loadReport()};loadReport();
+}
+async function loadReport(){
+ const v=epoch,id=uid,r=++request,week=selected;current=null;body.replaceChildren();el('p','Lade Wochenbericht …',body);
+ try{const x=await rpc('mirage_weekly_read',{p_week:week});if(!valid(v,id)||r!==request)return;
+ if(!x)throw Error('Bericht nicht gefunden.');current=x;render(x);
+ }catch(e){if(valid(v,id)&&r===request)body.textContent='Bericht nicht verfügbar: '+e.message}
+}
+function render(x){
+ body.replaceChildren();const d=x.content,people=d.people||[];
+ el('h2',dayFmt(x.week_start)+' – '+dayFmt(shift(x.week_start,6)),body);
+ el('p','Erstellt: '+fmt(x.created_at)+' · Abgeschlossene Kalenderwoche',body).className='mrs-muted';
+ const g=el('div',null,body);g.className='mrs-grid';metric(g,'Dokumentierte Aktivitäten',d.total);metric(g,'Teammitglieder mit Aktivitäten',d.active_people);metric(g,'Vorwoche (Logeinträge)',d.previous_total);
+ const change=Number(d.total)-Number(d.previous_total);metric(g,'Veränderung zur Vorwoche',(change>0?'+':'')+change);
+ const days=card(body,'Aktivitäten pro Tag');for(let i=0;i<7;i++){const day=shift(x.week_start,i);bar(days,dayFmt(day),d.days?.[day]||0,Math.max(1,...Object.values(d.days||{})))}
+ const types=card(body,'Tätigkeiten nach Art');for(const [k,n] of Object.entries(d.kinds||{}).sort((a,b)=>b[1]-a[1]))bar(types,kindLabel(k),n,d.total);if(!Object.keys(d.kinds||{}).length)el('p','Keine protokollierten Aktivitäten.',types);
+ const dep=card(body,'Abteilungsübersicht');for(const a of d.departments||[])line(dep,(deptLabels[a.dept]?.[0]||roles[a.dept]||a.dept)+' · '+a.members+' Mitglieder',a.total+' Aktivitäten');if(!d.departments?.length)el('p','Keine Abteilungszuordnungen.',dep);
+ const members=card(body,'Einzelübersicht');const t=tools(members);const search=el('input',null,t);search.type='search';search.placeholder='Alias suchen';search.setAttribute('aria-label','Alias suchen');const select=el('select',null,t);select.setAttribute('aria-label','Mitglied auswählen');option(select,'','Alle Mitglieder');for(const p of people)option(select,p.user_id,p.alias);const results=el('div',null,members);
+ function draw(){results.replaceChildren();for(const p of people.filter(p=>(!select.value||p.user_id===select.value)&&p.alias.toLowerCase().includes(search.value.toLowerCase()))){
+ const row=el('div',null,results);row.className='mrs-row';const info=el('div',null,row);el('strong',p.alias,info);info.append(multiBadges([...new Set(p.roles||[])]));el('div',(p.departments||[]).map(k=>deptLabels[k]?.[0]||k).join(' · '),info).className='mrs-muted';const right=el('div',null,row);el('strong',p.total+' Aktivitäten',right).className='mrs-value';button(right,'Details',()=>{select.value=p.user_id;search.value='';draw()}).hidden=!!select.value;
+ if(select.value){const c=card(results,'Dokumentierte Tätigkeiten');for(const [k,n] of Object.entries(p.counts||{}))bar(c,kindLabel(k),n,p.total);if(!Object.keys(p.counts||{}).length)el('p','Keine Aktivitäten dokumentiert.',c)}
+ }if(!results.children.length)el('p','Keine passenden Mitglieder.',results)}
+ search.oninput=select.onchange=draw;draw();
+ el('p','Nicht zugeordnet: '+d.unassigned+' Logeinträge. Rollen und Abteilungen entsprechen dem Stand bei Erstellung. Mehrfachzuordnungen können Abteilungssummen erhöhen. Die Zahlen sind keine Leistungsbewertung.',body).className='mrs-muted';
+}
+function exportReport(x){
+ const safe=v=>'"'+String(v??'').replace(/^[\s]*[=+\-@]/,"'$&").replace(/"/g,'""')+'"';
+ const rows=[['Woche ab','Alias','Rollen','Abteilungen','Aktivitäten','Tätigkeit','Anzahl'],...(x.content.people||[]).flatMap(p=>{const entries=Object.entries(p.counts||{});return (entries.length?entries:[['',0]]).map(([k,n])=>[x.week_start,p.alias,(p.roles||[]).map(v=>roles[v]||v).join(', '),(p.departments||[]).map(v=>deptLabels[v]?.[0]||v).join(', '),p.total,k?kindLabel(k):'',n])})];
+ const url=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(safe).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=el('a',null,document.body);a.href=url;a.download='Mirage_Wochenbericht_'+x.week_start+'.csv';a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+setInterval(()=>{b.hidden=!permitted(2);if(uid&&(!permitted(2)||user?.id!==uid))close()},500);
+
+// Ergänzung des bestehenden Sicherheitscenters (Serverleitung+).
+const secPage=$('miragePage_security'),sec=card(secPage,'Kontoschutz & Anmeldeereignisse');
+const st=tools(sec);const reload=button(st,'Sicherheitsdaten aktualisieren',loadSecurity);
+const secBody=el('div',null,sec);let secRequest=0,secUid=null,secLoaded=false;
+async function loadSecurity(){
+ if(!permitted(3)||!secPage.classList.contains('active'))return;const id=user.id,r=++secRequest;secUid=id;secLoaded=true;reload.disabled=true;secBody.textContent='Lade Sicherheitsdaten …';
+ try{const d=await rpc('mirage_security_extended');if(r!==secRequest||user?.id!==id||!permitted(3)||!secPage.classList.contains('active'))return;
+ secBody.replaceChildren();const a=d.accounts||[],g=el('div',null,secBody);g.className='mrs-grid';
+ metric(g,'Konten mit 2FA',a.filter(x=>x.mfa).length);metric(g,'Freigegebene Konten ohne 2FA',a.filter(x=>x.approved&&!x.banned&&!x.mfa).length);metric(g,'Gesperrte Konten',a.filter(x=>x.banned).length);
+ const accounts=card(secBody,'Kontenübersicht');const search=el('input',null,accounts);search.type='search';search.placeholder='Alias suchen';search.setAttribute('aria-label','Alias suchen');const list=el('div',null,accounts);
+ function draw(){list.replaceChildren();for(const x of a.filter(x=>x.alias.toLowerCase().includes(search.value.toLowerCase()))){const row=el('div',null,list);row.className='mrs-row';const info=el('div',null,row);el('strong',x.alias,info);info.append(multiBadges([...new Set([x.role,...(x.extra_roles||[])])],x.banned));el('div','Letzte Anmeldung: '+fmt(x.last_sign_in),info).className='mrs-muted';const side=el('div',null,row);el('div',x.mfa?'● 2FA aktiv':'● 2FA nicht aktiviert',side).className=x.mfa?'mrs-good':'mrs-warn';el('div',x.banned?'Gesperrt':x.approved?'Freigegeben':'Wartet auf Freigabe',side).className=x.banned?'mrs-bad':x.approved?'mrs-good':'mrs-warn'}if(!list.children.length)el('p','Keine passenden Konten.',list)}
+ search.oninput=draw;draw();
+ const audit=card(secBody,'Auth-Ereignisse · letzte 7 Tage (max. 100)');
+ if(!d.audit_available)el('p','Auth-Audit-Tabelle nicht verfügbar. Einstellungen in Supabase prüfen.',audit).className='mrs-warn';
+ else if(!d.audit?.length)el('p','Keine gespeicherten Auth-Ereignisse in diesem Zeitraum.',audit);
+ else for(const e of d.audit){const n=line(audit,e.alias+' · '+e.action,fmt(e.at));n.lastChild.className='mrs-muted'}
+ el('p','Nur tatsächlich gespeicherte Auth-Ereignisse. Keine vollständige Angriffserkennung, kein IP-Tracking.',secBody).className='mrs-muted';el('p','Stand: '+fmt(d.checked_at),secBody).className='mrs-muted';
+ }catch(e){if(r===secRequest&&user?.id===id&&permitted(3))secBody.textContent='Sicherheitsdaten nicht verfügbar: '+e.message}finally{if(r===secRequest)reload.disabled=false}
+}
+setInterval(()=>{const active=permitted(3)&&secPage.classList.contains('active')&&$('systemPanel').style.display!=='none';sec.hidden=!permitted(3);if(active&&(!secLoaded||secUid!==user?.id))loadSecurity();if(!active&&secLoaded){secLoaded=false;secUid=null;secRequest++;reload.disabled=false;secBody.replaceChildren()}},600);
+
+// Eigene Kontosicherheit im Profilcenter für alle freigeschalteten Mitglieder.
+window.mirageOwnSecurity=function(parent){
+ const c=card(parent,'Zwei-Faktor-Authentifizierung (2FA)');el('p','Freiwilliger Schutz mit einer Authenticator-App. Nach Aktivierung wird der Code bei einer neuen Anmeldung benötigt.',c);
+ const content=el('div',null,c),id=user.id;let busy=false;
+ const valid=()=>c.isConnected&&user?.id===id&&permitted(0);
+ async function draw(){
+  if(!valid())return;content.textContent='Prüfe 2FA …';
+  try{const {data,error}=await db.auth.mfa.listFactors();if(error)throw error;if(!valid())return;
+  content.replaceChildren();const all=data.all||[],verified=all.filter(x=>x.status==='verified'),pending=all.filter(x=>x.factor_type==='totp'&&x.status==='unverified');
+  el('p',verified.length?'● 2FA aktiv':'● 2FA nicht aktiviert',content).className=verified.length?'mrs-good':'mrs-warn';
+  for(const f of verified){const t=tools(content);el('span',f.friendly_name||'Authenticator',t);const remove=button(t,'Faktor entfernen',async()=>{if(busy||!valid()||!confirm('Diesen zweiten Faktor entfernen?'))return;busy=true;remove.disabled=true;try{const {error}=await db.auth.mfa.unenroll({factorId:f.id});if(error)throw error;await db.auth.refreshSession();await draw()}catch(e){if(valid())msg.textContent=e.message}finally{busy=false;remove.disabled=false}})}
+  for(const f of pending){const t=tools(content);el('span','Nicht abgeschlossene Einrichtung',t);const clear=button(t,'Einrichtung verwerfen',async()=>{if(busy||!valid())return;busy=true;clear.disabled=true;try{const {error}=await db.auth.mfa.unenroll({factorId:f.id});if(error)throw error;await draw()}catch(e){if(valid())msg.textContent=e.message}finally{busy=false;clear.disabled=false}})}
+  const setup=button(content,verified.length?'Weiteren Authenticator hinzufügen':'2FA einrichten',async()=>{if(busy||!valid())return;busy=true;setup.disabled=true;
+   try{const {data,error}=await db.auth.mfa.enroll({factorType:'totp',friendlyName:'Mirage '+new Date().toISOString().slice(0,19)});if(error)throw error;if(!valid())return;
+    content.replaceChildren();el('p','QR-Code scannen oder den geheimen Schlüssel in der Authenticator-App eingeben. Nicht weitergeben!',content);
+    if(typeof data.totp.qr_code==='string'&&data.totp.qr_code.startsWith('data:image/')){const img=el('img',null,content);img.className='mrs-qr';img.alt='Authenticator QR-Code';img.src=data.totp.qr_code}
+    el('code',data.totp.secret,content).className='mrs-secret';
+    const f=el('form',null,content);f.className='mrs-tools';const input=el('input',null,f);input.inputMode='numeric';input.autocomplete='one-time-code';input.pattern='[0-9]{6}';input.maxLength=6;input.required=true;input.placeholder='6-stelliger Code';input.setAttribute('aria-label','Authenticator-Code');
+    const submit=el('button','Aktivieren',f);submit.type='submit';const m=el('p','',content);
+    f.onsubmit=async e=>{e.preventDefault();if(busy||!valid())return;busy=true;submit.disabled=true;try{const {error}=await db.auth.mfa.challengeAndVerify({factorId:data.id,code:input.value.trim()});if(error)throw error;await draw()}catch(e){if(valid())m.textContent=e.message}finally{busy=false;submit.disabled=false}};
+    const cancel=button(content,'Einrichtung abbrechen',async()=>{if(busy||!valid())return;busy=true;try{const {error}=await db.auth.mfa.unenroll({factorId:data.id});if(error)throw error;await draw()}catch(e){if(valid())m.textContent=e.message}finally{busy=false}}); 
+   }catch(e){if(valid())msg.textContent='Einrichtung fehlgeschlagen: '+e.message}finally{busy=false;setup.disabled=false}
+  });
+  const msg=el('p','',content);msg.setAttribute('role','status');
+  }catch(e){if(valid())content.textContent='2FA nicht verfügbar: '+e.message}
+ }
+ draw();
+ const session=card(parent,'Eigene Sitzungen');const sessionBody=el('div',null,session),msg=el('p','',session);msg.setAttribute('role','status');
+ async function sessions(){if(!valid())return;sessionBody.textContent='Lade Sitzungen …';try{const rows=await rpc('mirage_my_security_sessions');if(!valid())return;sessionBody.replaceChildren();if(rows===null){el('p','Sitzungsübersicht nicht verfügbar.',sessionBody);return}for(const x of rows)line(sessionBody,x.current?'Dieses Gerät / diese Sitzung':'Weitere gespeicherte Sitzung','Erstellt '+fmt(x.created_at)+' · aktualisiert '+fmt(x.updated_at));if(!rows.length)el('p','Keine Sitzungsdatensätze.',sessionBody)}catch(e){if(valid())sessionBody.textContent='Sitzungen nicht verfügbar: '+e.message}}
+ const t=tools(session);button(t,'Aktualisieren',sessions);const end=button(t,'Andere Sitzungen abmelden',async()=>{if(!valid()||!confirm('Alle anderen eigenen Sitzungen abmelden?'))return;end.disabled=true;try{const {error}=await db.auth.signOut({scope:'others'});if(error)throw error;if(valid()){msg.textContent='Andere Sitzungen abgemeldet. Bereits ausgestellte Zugriffstokens können bis zum Ablauf gültig bleiben.';await sessions()}}catch(e){if(valid())msg.textContent=e.message}finally{end.disabled=false}});sessions();
+};
+})();
+</script>
+
 </body>
 </html>
+
 
