@@ -5741,6 +5741,41 @@ window.mirageOwnSecurity=function(parent){
 #calendarApp #mirageMove:not([hidden]){display:block!important;grid-column:1/-1;width:100%;min-width:0;box-sizing:border-box}
 @media(max-width:630px){#calendarApp #mirageExpFeed{grid-column:1/-1}.exp-id-main{gap:10px}.exp-id-main .avatar{width:64px;height:64px}}
 </style>
+
+<style id="mirage-titanium-card-css">
+/* Only the digital team ID. No global theme or layout changes. */
+#calendarApp #mirageTitaniumDashboard[hidden]{display:none!important}
+#calendarApp #mirageTitaniumDashboard{min-width:0;margin:0 0 18px;width:100%;box-sizing:border-box}
+#calendarApp .mt-id{--mt-gold:#eab308;position:relative;isolation:isolate;overflow:hidden;box-sizing:border-box;width:100%;min-width:0;border-radius:22px;border:1px solid color-mix(in srgb,var(--mt-gold) 72%,#635c51);padding:clamp(16px,2.4vw,30px);color:#f5f2eb;background:radial-gradient(ellipse at 87% 1%,color-mix(in srgb,var(--mt-gold) 15%,transparent),transparent 48%),repeating-linear-gradient(112deg,#ffffff06 0px,#ffffff06 1px,transparent 2px,transparent 7px),linear-gradient(125deg,#2c3033 0%,#101214 30%,#202225 53%,#090a0d 90%);box-shadow:inset 0 0 0 4px #0e1013,inset 0 0 0 5px color-mix(in srgb,var(--mt-gold) 26%,transparent),0 10px 24px #0005;text-align:left;overflow-wrap:anywhere}
+#calendarApp .mt-id::before{content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;background:linear-gradient(137deg,transparent 0 52%,#fff0 52%,#ffffff0d 52.3%,#ffffff02 61%,transparent 61.2%),linear-gradient(137deg,transparent 0 70%,color-mix(in srgb,var(--mt-gold) 14%,transparent) 70.2%,transparent 70.5%)}
+#calendarApp .mt-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid #ffffff19;padding-bottom:15px}
+#calendarApp .mt-brand{display:flex;align-items:center;gap:12px;min-width:0}
+#calendarApp .mt-mark{display:grid;place-items:center;flex:none;width:43px;height:43px;border:1px solid var(--mt-gold);border-radius:8px;color:var(--mt-gold);font:800 30px/1 system-ui;box-shadow:inset 0 0 12px #ffffff0b}
+#calendarApp .mt-wordmark{display:block;color:#f6f3eb;font-size:clamp(18px,2.2vw,29px);font-weight:850;letter-spacing:.24em;line-height:1.15}
+#calendarApp .mt-kicker,#calendarApp .mt-label{display:block;font-size:11px;letter-spacing:.16em;font-weight:650;color:#b9b8b2;text-transform:uppercase;line-height:1.45}
+#calendarApp .mt-status{display:inline-flex;align-items:center;gap:7px;border:1px solid #4ade8050;border-radius:999px;background:#10291e;color:#a6f3c3;padding:6px 11px;font-size:12px;white-space:nowrap}
+#calendarApp .mt-status::before{content:"";width:7px;height:7px;border-radius:50%;background:#4ade80;box-shadow:0 0 8px #4ade80aa}
+#calendarApp .mt-main{display:grid;grid-template-columns:clamp(112px,14vw,176px) minmax(0,1fr);align-items:center;gap:clamp(16px,3vw,34px);padding:22px 0}
+#calendarApp .mt-photo{position:relative;display:grid;place-items:center;aspect-ratio:1;border:1px solid color-mix(in srgb,var(--mt-gold) 75%,#373737);border-radius:15px;padding:5px;background:#0b0c0f;box-shadow:0 3px 16px #0008;overflow:hidden}
+#calendarApp .mt-photo .avatar{width:100%!important;height:100%!important;min-width:0!important;min-height:0!important;max-width:none!important;margin:0!important;border-radius:10px!important;overflow:hidden!important;box-shadow:none!important;border:0!important;aspect-ratio:1;align-self:stretch}
+#calendarApp .mt-photo .avatar::before,#calendarApp .mt-photo .avatar::after{display:none!important}
+#calendarApp .mt-photo .ma-art{border-radius:10px}
+#calendarApp .mt-meta{min-width:0}
+#calendarApp .mt-name{font-size:clamp(25px,3.8vw,48px);font-weight:850;line-height:1.08;letter-spacing:.015em;color:#fcfaf5;margin:0 0 8px;overflow-wrap:anywhere}
+#calendarApp .mt-rank{display:inline-flex;align-items:center;gap:7px;text-transform:uppercase;letter-spacing:.09em;border:1px solid color-mix(in srgb,var(--mt-gold) 55%,transparent);border-radius:6px;color:color-mix(in srgb,var(--mt-gold) 82%,white);font-size:12px;font-weight:750;background:color-mix(in srgb,var(--mt-gold) 10%,#111315);padding:5px 10px;max-width:100%;box-sizing:border-box}
+#calendarApp .mt-code-wrap{margin-top:16px}
+#calendarApp .mt-code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:clamp(25px,3.7vw,42px);line-height:1.18;font-weight:700;letter-spacing:.055em;color:color-mix(in srgb,var(--mt-gold) 60%,#fff);overflow-wrap:anywhere;text-shadow:0 1px #000,0 0 16px color-mix(in srgb,var(--mt-gold) 18%,transparent)}
+#calendarApp .mt-code.mt-missing{font-size:15px;letter-spacing:0;color:#d4d0c6}
+#calendarApp .mt-foot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px 24px;padding-top:15px;border-top:1px solid #ffffff24}
+#calendarApp .mt-facts{display:flex;flex-wrap:wrap;gap:12px 30px;min-width:0}
+#calendarApp .mt-value{display:block;font-size:15px;font-weight:700;color:#f2eee4;margin-top:3px}
+#calendarApp .mt-id button.mt-profile{background:linear-gradient(145deg,#282a2c,#111315);color:#f5f1e8;border:1px solid color-mix(in srgb,var(--mt-gold) 64%,#414141);border-radius:8px;padding:10px 15px;font-size:13px;font-weight:650;cursor:pointer}
+#calendarApp .mt-id button.mt-profile:hover{background:#383836}
+#calendarApp .mt-id button.mt-profile:focus-visible{outline:2px solid var(--mt-gold);outline-offset:3px}
+#calendarApp .mt-message{padding:14px 18px;border:1px solid #625744;border-radius:12px;background:#17191c;color:#ddd3bf;margin:0}
+@media(max-width:600px){#calendarApp .mt-id{padding:16px;border-radius:16px}#calendarApp .mt-main{grid-template-columns:94px minmax(0,1fr);gap:13px;padding:18px 0}#calendarApp .mt-name{font-size:24px}#calendarApp .mt-code{font-size:24px}#calendarApp .mt-mark{width:34px;height:34px;font-size:23px}#calendarApp .mt-status{font-size:11px}#calendarApp .mt-foot{gap:12px}#calendarApp .mt-id button.mt-profile{width:100%}}
+@media(max-width:350px){#calendarApp .mt-main{grid-template-columns:1fr}#calendarApp .mt-photo{width:100px}}
+</style>
 <script id="mirage-experience-js">
 (()=>{
 'use strict';
@@ -5787,9 +5822,50 @@ window.mirageExpSettings=parent=>{
  btn(c,'Automatischen Banner verwenden',async()=>{try{await save(collect(),null,true);status.textContent='Automatischer Banner gespeichert.'}catch(e){status.textContent=e.message}});
  apply();
 };
+
+ // Titanium-Ausweis: vorhandene RPC und vorhandenes Avatar-Studio wiederverwenden.
+ function titaniumIdentity(parent,x,profileLink=false){
+  const rankKey=['zuschauer','administrator','team_verwaltung','serverleitung','projektleitung','eigentuemer'][accessLevel()]||'zuschauer';
+  const [rank,rankColor]=multiLabels[rankKey]||multiLabels.zuschauer;
+  const a=el('article',null,parent);a.className='mt-id';a.setAttribute('aria-label','Digitaler Teamausweis');a.style.setProperty('--mt-gold',rankKey==='eigentuemer'?'#d8b86a':rankColor);
+  const head=el('div',null,a);head.className='mt-head';
+  const brand=el('div',null,head);brand.className='mt-brand';const mark=el('span','M',brand);mark.className='mt-mark';mark.setAttribute('aria-hidden','true');
+  const brandText=el('div',null,brand);el('strong','MIRAGE',brandText).className='mt-wordmark';el('span','Digitaler Teamausweis',brandText).className='mt-kicker';
+  el('span','Aktives Mitglied',head).className='mt-status';
+  const main=el('div',null,a);main.className='mt-main';
+  const photo=el('div',null,main);photo.className='mt-photo';const avatar=el('div',(alias||'?').slice(0,1),photo);avatar.className='avatar';avatar.dataset.maId=user.id;avatar.dataset.maName=alias||'Teammitglied';window.mirageStudioPaint?.(avatar,user.id,alias);
+  const meta=el('div',null,main);meta.className='mt-meta';el('h2',alias||'Teammitglied',meta).className='mt-name';
+  el('span',(rankKey==='eigentuemer'?'♛  ':'')+rank,meta).className='mt-rank';
+  const code=el('div',null,meta);code.className='mt-code-wrap';el('span','IC-ID',code).className='mt-label';el('div',x.ic_id?String(x.ic_id):'Noch nicht vergeben',code).className='mt-code'+(x.ic_id?'':' mt-missing');
+  const foot=el('div',null,a);foot.className='mt-foot';const facts=el('div',null,foot);facts.className='mt-facts';
+  const member=el('div',null,facts);el('span',x.joined_on?'Teammitglied seit':'Registriert seit',member).className='mt-label';el('strong',day(x.joined_on||x.registration?.slice(0,10)),member).className='mt-value';
+  const medals=el('div',null,facts);el('span','Auszeichnungen',medals).className='mt-label';el('strong',String(Array.isArray(x.awards)?x.awards.length:0),medals).className='mt-value';
+  if(profileLink)btn(foot,'Mein Profil öffnen →',()=>{if(permitted())$('mirageProfileBtn')?.click()}).className='mt-profile';
+  return a;
+ }
+ // Startseite: die Karte sitzt zwischen Begrüßung und bestehenden Kennzahlen.
+ const titaniumDashboard=el('section',null);titaniumDashboard.id='mirageTitaniumDashboard';titaniumDashboard.hidden=true;$('mirageWelcome').after(titaniumDashboard);
+ let titaniumKey=null,titaniumVersion=0,titaniumPending=false,titaniumLast=0,titaniumData=null;
+ function titaniumVisible(){return permitted()&&app.classList.contains('mirage-dashboard')&&$('mirageDashboardBtn').getAttribute('aria-current')==='page'&&$('mirageCalendarContent').style.display!=='none'}
+ function titaniumMessage(text){titaniumDashboard.replaceChildren();const n=el('p',text,titaniumDashboard);n.className='mt-message';n.setAttribute('role','status')}
+ function titaniumDraw(x){titaniumDashboard.replaceChildren();titaniumIdentity(titaniumDashboard,x,true)}
+ async function titaniumSync(){
+  if(!titaniumVisible()){if(!titaniumDashboard.hidden||titaniumKey!==null){titaniumDashboard.hidden=true;titaniumDashboard.replaceChildren();titaniumKey=null;titaniumData=null;titaniumVersion++;titaniumPending=false;titaniumLast=0}return}
+  const key=JSON.stringify([user.id,alias,accessLevel()]);
+  if(key!==titaniumKey){titaniumKey=key;titaniumVersion++;titaniumPending=false;titaniumLast=0;titaniumData=null;titaniumMessage('Lade deinen Teamausweis …')}
+  titaniumDashboard.hidden=false;
+  if(titaniumPending||Date.now()-titaniumLast<30000)return;
+  titaniumPending=true;titaniumLast=Date.now();const version=titaniumVersion;
+  try{const x=await rpc('mirage_exp_my_card');if(version!==titaniumVersion||!titaniumVisible()||key!==JSON.stringify([user.id,alias,accessLevel()]))return;if(!x||typeof x!=='object')throw Error('Keine Ausweisdaten vorhanden.');const serialized=JSON.stringify(x);if(serialized!==titaniumData){titaniumDraw(x);titaniumData=serialized}}
+  catch(e){if(version===titaniumVersion&&titaniumVisible()&&key===JSON.stringify([user.id,alias,accessLevel()])){titaniumData=null;titaniumMessage('Teamausweis momentan nicht verfügbar. Er wird automatisch erneut geladen.')}}
+  finally{if(version===titaniumVersion)titaniumPending=false}
+ }
+ const titaniumNavObserver=new MutationObserver(()=>titaniumSync());
+ titaniumNavObserver.observe($('mirageDashboardBtn'),{attributes:true,attributeFilter:['aria-current']});
+ setInterval(titaniumSync,500);titaniumSync();
 window.mirageExpProfile=async parent=>{
  const id=user.id,c=card(parent,'Digitaler Teamausweis');const info=el('div','Lade Ausweis …',c);apply();
- try{const x=await rpc('mirage_exp_my_card');if(!c.isConnected||user?.id!==id||!permitted())return;info.replaceChildren();const a=el('div',null,info);a.className='exp-id';const head=el('div',null,a);head.className='exp-id-head';el('strong','M I R A G E',head);el('span','◆',head);el('small','DIGITAL TEAM IDENTIFICATION',a).className='exp-muted';const main=el('div',null,a);main.className='exp-id-main';const avatar=el('div',(alias||'?').slice(0,1),main);avatar.className='avatar';avatar.dataset.maId=id;avatar.dataset.maName=alias;window.mirageStudioPaint?.(avatar,id,alias);const meta=el('div',null,main);el('h2',alias||'Teammitglied',meta);meta.append(multiBadges(owner?['eigentuemer']:[...new Set([role,...(ban?.extra_roles||[])])],false));el('small','IC-ID',meta);el('div',x.ic_id||'Noch nicht vergeben',meta).className='exp-id-code';el('p','● Aktives Mitglied · Ausweis gültig',a).className='exp-good';
+  try{const x=await rpc('mirage_exp_my_card');if(!c.isConnected||user?.id!==id||!permitted())return;info.replaceChildren();titaniumIdentity(info,x);
  const j=card(parent,'Dienstjubiläen');const joined=x.joined_on||x.registration?.slice(0,10);el('p',(x.joined_on?'Teambeitritt: ':'Registrierung (vorläufiger Eintritt): ')+day(joined),j);
  if(joined){const now=iso(new Date()),d=new Date(joined+'T12:00:00Z'),n=new Date(now+'T12:00:00Z');let months=(n.getUTCFullYear()-d.getUTCFullYear())*12+n.getUTCMonth()-d.getUTCMonth();if(n.getUTCDate()<d.getUTCDate())months--;months=Math.max(0,months);el('p',Math.max(0,Math.floor((n-d)/86400000))+' Tage Teamzugehörigkeit'+(x.joined_on?'':' (Näherung)'),j);const g=el('div',null,j);g.className='exp-medals';for(const [m,title] of [[1,'1 Monat'],[3,'3 Monate'],[6,'6 Monate'],[12,'1 Jahr'],[24,'2 Jahre'],[36,'3 Jahre']]){const n=el('div','🏅 '+title,g);n.className='exp-medal'+(months>=m?' earned':'');el('small',months>=m?'Erreicht':'Noch nicht erreicht',n).style.display='block'}}
  const awards=card(parent,'Auszeichnungen');for(const r of x.awards||[]){const n=card(awards,'🏆 '+r.title);el('p',r.reason,n);el('small','Verliehen von '+r.by+' · '+fmt(r.created_at),n).className='exp-muted'}if(!x.awards?.length)el('p','Noch keine Auszeichnungen erhalten.',awards);
