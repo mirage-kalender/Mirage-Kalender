@@ -491,6 +491,9 @@ let events=[],creators={},offset=0,authMode='login',recovery=false,banTargetUser
 let eventChannel=null,presenceChannel=null,roster=[],presenceState={};
 let lastActivity=Date.now(),lastTrackedStatus='',checking=false,entering=false;
 let authVersion=0;
+// Free Edition: browser visibility gates automatic data refreshes only.
+const mirageForeground=()=>document.visibilityState!=='hidden';
+const mirageAppVisible=()=>mirageForeground()&&accessLevel()>=0&&$('calendarApp').style.display!=='none';
 let logRows=[],logPage=0,logHasMore=false,logLoading=false;
 const LOG_PAGE_SIZE=100;
 
@@ -860,11 +863,11 @@ async function leavePresence(){
 
 setInterval(()=>{
   if(user&&approved&&presenceChannel)trackPresence();
-},1000);
+},5000);
 
 setInterval(()=>{
-  if(user&&approved)loadRoster();
-},60000);
+  if(mirageAppVisible())loadRoster();
+},180000);
 
 /* AUTH UND BERECHTIGUNGEN */
 
@@ -1028,6 +1031,7 @@ async function checkPermissions(){
 }
 
 async function stopChannels(){
+  clearTimeout(mirageEventRefreshTimer);
   if(eventChannel){
     const old=eventChannel;
     eventChannel=null;
@@ -1186,7 +1190,7 @@ async function loadEvents(){
 
   const currentUser=user.id;const data=[];
   for(let page=0;page<100;page++){
-    const {data:batch,error}=await db.from('mirage_events').select('*').order('event_date').order('start_time').order('id').range(page*500,page*500+499);
+    const {data:batch,error}=await db.from('mirage_events').select('id,title,category,event_date,start_time,end_time,description,created_by,created_at,series_id,series_day').order('event_date').order('start_time').order('id').range(page*500,page*500+499);
     if(error){console.error('Termine:',error);return}
     if(user?.id!==currentUser||!approved)return;
     data.push(...(batch||[]));if(!batch||batch.length<500)break;
@@ -1206,7 +1210,9 @@ async function loadEvents(){
   }));
 }
 
+let mirageEventRefreshTimer=null;
 function subscribeEvents(){
+  clearTimeout(mirageEventRefreshTimer);
   if(eventChannel)db.removeChannel(eventChannel);
 
   eventChannel=db.channel('mirage-calendar-events')
@@ -1214,10 +1220,14 @@ function subscribeEvents(){
       event:'*',
       schema:'public',
       table:'mirage_events'
-    },async()=>{
-      await loadCreators();
-      await loadEvents();
-      renderCalendar();
+    },()=>{
+      clearTimeout(mirageEventRefreshTimer);
+      const id=user?.id;
+      mirageEventRefreshTimer=setTimeout(async()=>{
+        if(id!==user?.id||!mirageAppVisible())return;
+        await loadCreators();await loadEvents();
+        if(id===user?.id&&mirageAppVisible())renderCalendar();
+      },900);
     })
     .subscribe();
 }
@@ -2313,24 +2323,31 @@ async function init(){
 }
 
 setInterval(()=>{
-  if(user&&!recovery){
+  if(user&&!recovery&&mirageForeground()){
     checkPermissions();
   }
-},10000);
+},30000);
 
 setInterval(async()=>{
-  if(user&&approved&&!document.hidden){
+  if(mirageAppVisible()){
+    const before=JSON.stringify(events);
     await loadCreators();
     await loadEvents();
-    renderCalendar();
+    if(mirageAppVisible()&&JSON.stringify(events)!==before)renderCalendar();
   }
-},60000);
+},180000);
 
-document.addEventListener('visibilitychange',()=>{
+document.addEventListener('visibilitychange',async()=>{
   if(!document.hidden&&user){
+    const id=user.id;
     lastActivity=Date.now();
-    checkPermissions();
-    trackPresence(true);
+    await checkPermissions();
+    if(user?.id===id&&mirageAppVisible()){
+      trackPresence(true);
+      const before=JSON.stringify(events);
+      await loadEvents();
+      if(user?.id===id&&mirageAppVisible()&&JSON.stringify(events)!==before)renderCalendar();
+    }
   }
 });
 
@@ -2615,7 +2632,8 @@ init();
 
 (() => {
   let maintenanceActive = false;
-  let maintenanceChecking = false;
+  let maintenanceKnown=false, maintenanceFailure='', ownerLoginRequested=false;
+  let maintenanceRequest=null, maintenanceNext=0;
 
   const systemBtn = document.createElement('button');
   systemBtn.id = 'systemBtn';
@@ -2730,6 +2748,7 @@ init();
         <button id="maintenanceLogout">
           Abmelden
         </button>
+        <button id="maintenanceRetry" type="button" style="display:none">Erneut prüfen</button>
 
       </div>
 
@@ -2739,6 +2758,7 @@ init();
   document.body.append(maintenancePanel);
 
   const originalHidePanels = hidePanels;
+  const originalShowAuth = showAuth;
   const originalShowCalendar = showCalendar;
   const originalEnterCalendar = enterCalendar;
   const originalCheckPermissions = checkPermissions;
@@ -2752,10 +2772,17 @@ init();
   }
 
   function maintenanceBlocked() {
-    return maintenanceActive && !isOwner();
+    return !maintenanceKnown || (maintenanceActive && !isOwner());
   }
 
   function showMaintenance() {
+    if(recovery||(!user&&ownerLoginRequested&&maintenanceKnown&&maintenanceActive))return;
+    const heading=maintenancePanel.querySelector('h1'), paragraphs=maintenancePanel.querySelectorAll('.mirage-maintenance-box > p');
+    heading.textContent=maintenanceKnown?'WARTUNGSARBEITEN':'KALENDER NICHT ERREICHBAR';
+    paragraphs[0].textContent=maintenanceKnown?'Der Mirage Kalender ist aufgrund von Wartungsarbeiten vorübergehend nicht erreichbar.':
+      maintenanceFailure==='quota'?'Supabase hat die Dienste aufgrund eines überschrittenen Nutzungslimits eingeschränkt. Der Kalender kann momentan keine Daten laden.':'Die Verbindung zur Kalender-Datenbank ist momentan nicht verfügbar.';
+    paragraphs[1].textContent=maintenanceKnown?'Wir bitten um Verständnis und informieren euch, sobald der Kalender wieder verfügbar ist.':'Es werden keine unsicheren Zugriffe freigegeben. Bitte versuche es später erneut.';
+    $('maintenanceRetry').style.display=maintenanceKnown?'none':'inline-block';
     originalHidePanels();
 
     systemPanel.style.display = 'none';
@@ -2763,7 +2790,7 @@ init();
 
     document.getElementById(
       'maintenanceOwnerLogin'
-    ).style.display = user ? 'none' : 'inline-block';
+    ).style.display = !user&&maintenanceKnown&&maintenanceActive ? 'inline-block' : 'none';
 
     document.getElementById(
       'maintenanceLogout'
@@ -2808,55 +2835,40 @@ init();
       : '#101827';
   }
 
-  async function refreshMaintenance() {
-    if (!db || maintenanceChecking) return;
-
-    maintenanceChecking = true;
-
-    try {
-      const { data, error } = await db.rpc(
-        'mirage_get_maintenance'
-      );
-
-      if (error) throw error;
-
-      maintenanceActive = data === true;
-
-      if (maintenanceBlocked()) {
-        events = [];
-        creators = {};
-
-        await stopChannels();
+  async function refreshMaintenance(restore=true,force=false) {
+    if (!db) return;
+    if (maintenanceRequest) return maintenanceRequest;
+    if(!force&&Date.now()<maintenanceNext)return;
+    const current=(async()=>{
+      const wasShown=maintenancePanel.style.display==='flex';
+      try{
+        const {data,error,status}=await db.rpc('mirage_get_maintenance');
+        if(error||typeof data!=='boolean'){
+          maintenanceFailure=status===402||/402|quota|egress|payment required/i.test(error?.message||'')?'quota':'connection';
+          throw error||Error('Wartungsstatus unklar');
+        }
+        maintenanceKnown=true;maintenanceFailure='';maintenanceActive=data;
+        maintenanceNext=Date.now()+30000;
+        if(!maintenanceActive)ownerLoginRequested=false;
+      }catch(error){
+        maintenanceKnown=false;maintenanceFailure=maintenanceFailure||'connection';maintenanceNext=Date.now()+120000;
+        console.warn('Kalenderstatus nicht verfügbar:',error?.message||error);
+      }
+      if(maintenanceBlocked()){
+        if(user){approved=false;owner=false;events=[];creators={};roster=[];}
+        if(eventChannel||presenceChannel)try{await stopChannels()}catch(e){console.warn('Verbindung konnte nicht beendet werden.')}
         showMaintenance();
-
-      } else if (
-        maintenancePanel.style.display === 'flex'
-      ) {
-        maintenancePanel.style.display = 'none';
-
-        if (user) {
-          await originalEnterCalendar();
-        } else {
-          showAuth();
+      }else if(wasShown){
+        maintenancePanel.style.display='none';
+        if(restore&&!recovery){
+          if(user)await originalEnterCalendar();
+          else showAuth();
         }
       }
-
       updateMaintenanceDisplay();
-
-    } catch (error) {
-      console.error(
-        'Wartungsstatus konnte nicht geladen werden:',
-        error
-      );
-
-      if (!maintenanceOwner()) {
-        maintenanceActive = true;
-        showMaintenance();
-      }
-
-    } finally {
-      maintenanceChecking = false;
-    }
+    })();
+    maintenanceRequest=current;
+    try{await current}finally{if(maintenanceRequest===current)maintenanceRequest=null}
   }
 
   hidePanels = function() {
@@ -2864,6 +2876,11 @@ init();
 
     systemPanel.style.display = 'none';
     maintenancePanel.style.display = 'none';
+  };
+
+  showAuth = function(msg='') {
+    if(!recovery&&maintenanceBlocked()&&(maintenanceKnown||maintenanceFailure)&&(!ownerLoginRequested||user))return showMaintenance();
+    return originalShowAuth(msg);
   };
 
   showCalendar = function() {
@@ -2878,7 +2895,8 @@ init();
   };
 
   enterCalendar = async function() {
-    await refreshMaintenance();
+    if(user)ownerLoginRequested=false;
+    await refreshMaintenance(false);
 
     if (maintenanceBlocked()) return;
 
@@ -2886,7 +2904,7 @@ init();
   };
 
   checkPermissions = async function() {
-    await refreshMaintenance();
+    await refreshMaintenance(false);
 
     if (maintenanceBlocked()) return;
 
@@ -2971,7 +2989,7 @@ init();
 
       if (error) throw error;
 
-      maintenanceActive = data === true;
+      maintenanceKnown=true;maintenanceActive = data === true;maintenanceNext=Date.now()+30000;
 
       message.textContent = maintenanceActive
         ? 'Wartungsmodus aktiviert.'
@@ -2995,11 +3013,14 @@ init();
   document.getElementById(
     'maintenanceOwnerLogin'
   ).onclick = () => {
+    ownerLoginRequested=true;
     maintenancePanel.style.display = 'none';
+    setAuthMode('login');
     showAuth();
   };
+  $('maintenanceRetry').onclick=()=>refreshMaintenance(true,true);
 
-  setInterval(refreshMaintenance, 5000);
+  setInterval(()=>{if(mirageForeground())refreshMaintenance()},30000);
 
   document.addEventListener(
     'visibilitychange',
@@ -3566,8 +3587,8 @@ init();
 
   // Konfiguration regelmäßig synchronisieren.
   setInterval(() => {
-    if (db) loadConfig();
-  }, 15000);
+    if (db && mirageForeground()) loadConfig();
+  }, 120000);
 
   // Beim ersten Laden abrufen.
   const startup = setInterval(() => {
@@ -4031,7 +4052,7 @@ card.append(
     if (document.hidden) return;
 
     loadAnnouncements();
-  }, 30000);
+  }, 90000);
 
   // Sofort nach Rückkehr zum Tab prüfen.
   document.addEventListener(
@@ -4787,7 +4808,7 @@ card.append(
  const mondayDate=()=>{const d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()-((d.getDay()+6)%7));return d};
  async function refresh(){
   const v=++generation;
-  if(!user||!approved||activeBan(ban)||section.closest('#calendarApp')?.style.display==='none')return;
+  if(!mirageAppVisible()||!section.getClientRects().length)return;
   const all=Array.isArray(events)?events:[];
   const today=new Date();const todayKey=[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
   const week=mondayDate();const weekEnd=new Date(week);weekEnd.setDate(weekEnd.getDate()+6);
@@ -4829,7 +4850,7 @@ card.append(
  renderCalendar=function(...args){const out=oldRender.apply(this,args);refresh();return out};
  document.querySelectorAll('[data-rsvp]').forEach(button=>button.addEventListener('click',()=>setTimeout(refresh,650)));
  window.mirageRefreshAttendance=refresh;
- setInterval(()=>{if(document.visibilityState==='visible')refresh()},60000);
+ setInterval(()=>{if(mirageAppVisible()&&section.getClientRects().length)refresh()},120000);
  setTimeout(refresh,1000);
 })();
 </script>
@@ -4937,11 +4958,8 @@ card.append(
   if(refreshing||document.visibilityState==='hidden'||!visible())return;
   refreshing=true;const currentUser=user.id;
   try{
-   // Termine regelmäßig direkt aus Supabase neu laden, auch ohne Realtime-Ereignis.
-   const before=JSON.stringify(events);
-   await loadEvents();
+   // Termine kommen aus dem zentralen Kalender-Refresh und Realtime.
    if(!user||user.id!==currentUser||!visible())return;
-   if(JSON.stringify(events)!==before){renderCalendar()}
    await check();
   }catch(e){console.warn('Mirage Erinnerungen: Aktualisierung fehlgeschlagen',e);await check()}
   finally{refreshing=false}
@@ -4949,7 +4967,7 @@ card.append(
  toggle.addEventListener('click',()=>{collapsed=!collapsed;render()});
  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refresh()});
  window.addEventListener('focus',refresh);
- setInterval(refresh,30000);
+ setInterval(refresh,60000);
  setTimeout(refresh,1500);
  window.mirageCheckReminders=check;
  window.mirageRefreshReminders=refresh;
@@ -5187,7 +5205,7 @@ function details(ev){
 }
 
 details(null);
-setInterval(()=>{if(mode==='calendar'&&selected&&user&&approved&&!activeBan(ban))detail.refreshParticipants?.()},15000);
+setInterval(()=>{if(mode==='calendar'&&selected&&mirageAppVisible()&&detail.getClientRects().length)detail.refreshParticipants?.()},60000);
 const originalRender=renderCalendar;renderCalendar=function(){originalRender();if(mode==='calendar'&&selected)details(events.find(e=>String(e.id)===String(selected)));if(mode==='dashboard')for(const slot of main.querySelectorAll('.slot'))slot.onclick=null;update()};
 function update(){if(!user||!approved||activeBan(ban)||app.style.display==='none')return;const hour=Number(new Intl.DateTimeFormat('de-DE',{timeZone:'Europe/Berlin',hour:'2-digit',hourCycle:'h23'}).formatToParts(new Date()).find(part=>part.type==='hour').value);$('mirageGreeting').textContent=(hour<5?'Gute Nacht':hour<11?'Guten Morgen':hour<18?'Guten Tag':'Guten Abend')+', '+(alias||'Teammitglied')+'!';$('mirageGreetingRole').textContent=(owner?'Eigentümer':accessLevel()===4?'Projektleitung':accessLevel()===3?'Serverleitung':accessLevel()===2?'Team-Verwaltung':accessLevel()===1?'Administrator':'Zuschauer')+' · Mirage Kalender';const now=new Date(), stamp=d=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(d).replace(' ','T'),berlinNow=stamp(now),berlinLimit=stamp(new Date(+now+86400000)),mon=monday(now),sun=new Date(mon);sun.setDate(sun.getDate()+6);$('mirageDashboardUpcoming').textContent=events.filter(e=>{const t=e.date+'T'+e.start.slice(0,5);return t>berlinNow&&t<=berlinLimit}).length;$('mirageStatWeek').textContent=events.filter(e=>e.date>=dateKey(mon)&&e.date<=dateKey(sun)).length;$('mirageStatTeam').textContent=roster.filter(r=>statusFor(r.user_id)==='online').length;}
 window.mirageSelectCalendarEvent=ev=>{if(mode==='dashboard')show('calendar');details(ev);detail.scrollIntoView({behavior:"smooth",block:"start"})};
@@ -5311,7 +5329,7 @@ const hrDate=v=>String(v||'').replace(/^(\d{4})-(\d{2})-(\d{2})$/,'$3.$2.$1');el
 if(token===seq&&message)feedback(message);
 }catch(e){if(token===seq){panel.hidden=false;panel.style.display='block';panel.replaceChildren();el('p','Fehler: '+e.message,panel);button(panel,'Erneut laden',()=>open(which))}}}
 const old=renderTeam;renderTeam=function(){old();const ids=new Set(abs.filter(a=>a.starts<=date()&&a.ends>=date()).map(a=>a.user_id));for(const c of $('teamList').querySelectorAll('.member')){const n=c.querySelector('.membername');const matches=roster.filter(r=>(r.alias||'Alias noch nicht vergeben')===n?.textContent);if(matches.length===1&&ids.has(matches[0].user_id))el('div','◷ Genehmigt abwesend',n.parentNode).className='hr-away'}};
-let last='',busy=false;setInterval(async()=>{const l=accessLevel();$('hrAbs').hidden=l<0;$('hrFile').hidden=l<1;const key=l>=0?user.id+':'+l:'';if(key!==last){abs=[];last=key;if(mode&&(l<0||sessionUser!==user?.id)){close()}else if(mode&&l<(mode==='hrFile'?1:0)){close();$('mirageDashboardBtn').click()}}if(l<0||busy)return;busy=true;try{const a=await rpc('mirage_absence_public');if(last===key){abs=a||[];renderTeam()}}catch(e){}finally{busy=false}},15000);setInterval(()=>{const l=accessLevel();$('hrAbs').hidden=l<0;$('hrFile').hidden=l<1;if(mode&&(l<0||sessionUser!==user?.id))close();else if(mode&&l<(mode==='hrFile'?1:0)){close();$('mirageDashboardBtn').click()}},500);
+let last='',busy=false;setInterval(async()=>{const l=accessLevel();$('hrAbs').hidden=l<0;$('hrFile').hidden=l<1;const key=l>=0?user.id+':'+l:'';if(key!==last){abs=[];last=key;if(mode&&(l<0||sessionUser!==user?.id)){close()}else if(mode&&l<(mode==='hrFile'?1:0)){close();$('mirageDashboardBtn').click()}}if(l<0||busy||!mirageAppVisible())return;busy=true;try{const a=await rpc('mirage_absence_public');if(last===key){abs=a||[];renderTeam()}}catch(e){}finally{busy=false}},120000);setInterval(()=>{const l=accessLevel();$('hrAbs').hidden=l<0;$('hrFile').hidden=l<1;if(mode&&(l<0||sessionUser!==user?.id))close();else if(mode&&l<(mode==='hrFile'?1:0)){close();$('mirageDashboardBtn').click()}},500);
 })();
 </script>
 <style id="mirageHRGlass">
@@ -5361,7 +5379,7 @@ setInterval(()=>{const l=accessLevel();b.hidden=l<1;if(active&&(l<1||uid!==user?
 <style>
 #pnBell{position:relative;color:#a5e5ff;border:1px solid #438ab8;background:#16364e;border-radius:12px;padding:10px 14px}#pnCount{color:white;background:#d9364c;border-radius:20px;padding:2px 6px;margin-left:5px}#pnBox,#pnToast{position:fixed;right:16px;top:80px;z-index:9999;width:min(420px,calc(100vw - 32px));background:#10263b;border:1px solid #4789af;border-radius:16px;padding:16px;box-shadow:0 12px 40px #0009;color:#eaf6ff;color-scheme:dark}#pnBox{max-height:75vh;overflow:auto}#pnBox[hidden],#pnBell[hidden],#pnToast[hidden],#pnOwner[hidden]{display:none!important}#pnBox article{padding:12px;margin:9px 0;border:1px solid #365a73;border-radius:10px;background:#142e44;overflow-wrap:anywhere}#pnBox article.unread{border-color:#53caff;background:#193b54}#pnBox button,#pnOwner button{margin:4px;padding:7px 10px}#pnBox label{display:block;margin:8px 0}#pnToast{top:12px;pointer-events:none;border-color:#60a5fa}#pnOwner input,#pnOwner textarea,#pnOwner select{display:block;width:100%;margin:8px 0;background:#091c2e;color:#eef8ff;border:1px solid #4789af;padding:10px;border-radius:8px}
 </style><script>
-(()=>{const app=$('calendarApp'),header=app.querySelector('header');function el(tag,t,p){const n=document.createElement(tag);if(t!=null)n.textContent=t;if(p)p.append(n);return n}function btn(p,t,f){const b=el('button',t,p);b.type='button';b.onclick=f;return b}const bell=btn(header,'🔔',()=>{box.hidden=!box.hidden;if(!box.hidden)refresh()});bell.id='pnBell';bell.hidden=true;bell.setAttribute('aria-label','Mitteilungen');const count=el('span','0',bell);count.id='pnCount';const box=el('section',null,app);box.id='pnBox';box.hidden=true;const toast=el('div',null,app);toast.id='pnToast';toast.hidden=true;let links={},uid=null,channel=null,items=[],prefs={},seen=new Set(),ready=false,busy=false,unreadOnly=false,settings=false,timer,epoch=0;const kinds={calendar:'Termine',ticket:'Tickets',absence:'Abwesenheiten',personnel:'Personalakte',role:'Rollenänderungen',registration:'Registrierungen',popup:'Live-Popup',sound:'Benachrichtigungston'};const colors={calendar:'#fbbf24',ticket:'#60a5fa',absence:'#4ade80',personnel:'#c084fc',role:'#fb923c',system:'#7dd3fc'};function sound(){try{const a=new AudioContext(),o=a.createOscillator(),g=a.createGain();o.connect(g);g.connect(a.destination);o.frequency.value=660;g.gain.value=.04;o.start();o.stop(a.currentTime+.15);o.onended=()=>a.close()}catch{}}function popup(n){if(prefs.popup!==false){toast.textContent=n.title+' · '+n.body;toast.hidden=false;clearTimeout(timer);timer=setTimeout(()=>toast.hidden=true,5000)}if(prefs.sound===true)sound()}async function action(q){const {error}=await q;if(error){alert(error.message);return false}await refresh();return true}function render(){count.textContent=items.filter(n=>!n.read_at).length;box.replaceChildren();el('h3','Mitteilungen',box);btn(box,'Schließen',()=>box.hidden=true);btn(box,settings?'Mitteilungen':'Einstellungen',()=>{settings=!settings;render()});if(settings){for(const [k,t] of Object.entries(kinds)){const l=el('label',null,box),i=el('input',null,l);i.type='checkbox';i.checked=k==='sound'?prefs[k]===true:prefs[k]!==false;l.append(' '+t);i.onchange=async()=>{const next={...prefs,[k]:i.checked};const {error}=await db.from('mirage_notification_preferences').upsert({user_id:uid,prefs:next});if(error){alert(error.message);render()}else prefs=next}}el('p','Wichtige Systemmeldungen bleiben aktiv.',box);return}btn(box,unreadOnly?'Alle anzeigen':'Nur ungelesene',()=>{unreadOnly=!unreadOnly;render()});btn(box,'Alle gelesen',()=>action(db.from('mirage_personal_notifications').update({read_at:new Date().toISOString()}).eq('recipient',uid).is('read_at',null)));for(const n of items.filter(x=>!unreadOnly||!x.read_at)){const c=el('article',null,box);if(!n.read_at)c.className='unread';el('strong',n.title,c).style.color=colors[n.kind]||'#bae6fd';el('p',n.body,c);el('small',new Date(n.created_at).toLocaleString('de-DE'),c);btn(c,n.target?.startsWith('ticket:')?'Ticket öffnen & antworten':'Öffnen / gelesen',async()=>{if(await action(db.from('mirage_personal_notifications').update({read_at:new Date().toISOString()}).eq('id',n.id))&&n.target){box.hidden=true;if(n.target.startsWith('ticket:'))window.mirageOpenTicket(n.target.slice(7));else $(n.target)?.click()}});if(links[n.id])btn(c,'Ticket öffnen & antworten',()=>{box.hidden=true;window.mirageOpenTicket(links[n.id])});else if(n.kind==='system'&&accessLevel()>=1)btn(c,'In Ticket umwandeln',()=>{const dialog=document.createElement('dialog');dialog.style.cssText='background:#10263b;color:#eaf6ff;border:1px solid #4789af;border-radius:12px;padding:20px;max-width:90vw';document.body.append(dialog);el('h3','Mitteilung in Ticket umwandeln',dialog);el('p',n.title,dialog);el('p',n.body,dialog);el('label','Empfänger',dialog);const d=el('select',null,dialog);for(const [v,t] of [[2,'Team-Verwaltung'],[3,'Serverleitung'],[4,'Projektleitung'],[5,'Eigentümer']])el('option',t,d).value=v;el('label','Priorität',dialog);const pr=el('select',null,dialog);for(const t of ['Niedrig','Normal','Hoch','Dringend'])el('option',t,pr).value=t;pr.value='Normal';btn(dialog,'Abbrechen',()=>dialog.close());const send=btn(dialog,'Ticket erstellen & öffnen',async()=>{send.disabled=true;const {data,error}=await db.rpc('mirage_pn_convert',{p_id:n.id,p_destination:+d.value,p_priority:pr.value});if(error){alert(error.message);send.disabled=false;return}dialog.close();box.hidden=true;await refresh();window.mirageOpenTicket(data)});dialog.onclose=()=>dialog.remove();dialog.showModal()});btn(c,'Löschen',()=>action(db.from('mirage_personal_notifications').delete().eq('id',n.id)))}if(!items.length)el('p','Keine Mitteilungen',box)}async function refresh(){if(!uid||busy)return;busy=true;const e=epoch;try{const {data,error}=await db.from('mirage_personal_notifications').select('*').eq('recipient',uid).order('created_at',{ascending:false}).limit(1000);if(e!==epoch)return;if(error){box.textContent='Mitteilungen: '+error.message;return}items=data||[];const lr=await db.from('mirage_pn_ticket_links').select('notification_id,ticket_id');if(e!==epoch)return;links=Object.fromEntries((lr.data||[]).map(x=>[x.notification_id,x.ticket_id]));for(const n of items){if(ready&&!seen.has(n.id)&&!n.read_at)popup(n);seen.add(n.id)}ready=true;render()}finally{busy=false}}async function sync(){const next=accessLevel()>=0&&app.style.display!=='none'?user?.id:null;bell.hidden=!next;if(next!==uid){epoch++;if(channel)db.removeChannel(channel);channel=null;uid=next;items=[];seen.clear();ready=false;prefs={};box.hidden=true;toast.hidden=true;render();if(uid){const e=epoch;const {data}=await db.from('mirage_notification_preferences').select('prefs').eq('user_id',uid).maybeSingle();if(e!==epoch)return;prefs=data?.prefs||{};await db.rpc('mirage_pn_cleanup');if(e!==epoch)return;channel=db.channel('pn-'+uid).on('postgres_changes',{event:'*',schema:'public',table:'mirage_personal_notifications',filter:'recipient=eq.'+uid},refresh).subscribe();await refresh()}}manageNav.hidden=accessLevel()<2;if(accessLevel()<2)closeManage()}const nav=$('mirageSidebar').querySelector('nav');const ownerPanel=el('section',null,app);const manageNav=btn(nav,'Benachrichtigungsverwaltung',()=>{if(accessLevel()<2)return;for(const id of ['mirageCalendarContent','mirageProtocolCenter','adminPanel','logsPanel','systemPanel','mirageHR','mirageTickets'])if($(id))$(id).style.display='none';for(const n of nav.querySelectorAll('button'))n.removeAttribute('aria-current');manageNav.setAttribute('aria-current','page');ownerPanel.hidden=false;ownerPanel.style.display='block'});manageNav.id='pnManageNav';manageNav.hidden=true;manageNav.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 9h5l11-5v16L8 15H3z M6 15l2 6h4l-2-6"/></svg><span>Benachrichtigungsverwaltung</span>';function closeManage(){ownerPanel.hidden=true;ownerPanel.style.display='none';manageNav.removeAttribute('aria-current')}nav.addEventListener('click',e=>{const b=e.target.closest('button');if(b&&b!==manageNav)closeManage()},true);ownerPanel.id='pnOwner';ownerPanel.className='panel mirage-system-card';ownerPanel.hidden=true;el('h2','Benachrichtigungsverwaltung',ownerPanel);const dest=el('select',null,ownerPanel);for(const [v,t] of [['all','Alle'],['zuschauer','Zuschauer'],['administrator','Administrator'],['team_verwaltung','Team-Verwaltung'],['serverleitung','Serverleitung'],['projektleitung','Projektleitung'],['owner','Eigentümer'],['individual','Einzelner Benutzer']])el('option',t,dest).value=v;const person=el('select',null,ownerPanel);person.hidden=true;person.style.display='none';dest.onchange=async()=>{person.hidden=dest.value!=='individual';person.style.display=person.hidden?'none':'';if(!person.hidden){const {data,error}=await db.rpc('mirage_admin_list_users');person.replaceChildren();if(error){alert(error.message);return}for(const r of data||[])el('option',r.alias||r.user_id,person).value=r.user_id}};const title=el('input',null,ownerPanel);title.placeholder='Betreff';title.maxLength=150;const body=el('textarea',null,ownerPanel);body.placeholder='Nachricht';body.maxLength=2000;btn(ownerPanel,'Systemmeldung senden',async()=>{if(accessLevel()<2||!title.value.trim()||!body.value.trim()||(dest.value==='individual'&&!person.value)||!confirm('Systemmeldung versenden?'))return;const {error}=await db.rpc('mirage_pn_send',{p_target:dest.value==='individual'?person.value:dest.value,p_title:title.value,p_body:body.value});if(error)alert(error.message);else{title.value='';body.value='';alert('Systemmeldung versendet.')}});setInterval(()=>sync().catch(console.error),1000);setInterval(()=>refresh().catch(console.error),15000);
+(()=>{const app=$('calendarApp'),header=app.querySelector('header');function el(tag,t,p){const n=document.createElement(tag);if(t!=null)n.textContent=t;if(p)p.append(n);return n}function btn(p,t,f){const b=el('button',t,p);b.type='button';b.onclick=f;return b}const bell=btn(header,'🔔',()=>{box.hidden=!box.hidden;if(!box.hidden)refresh()});bell.id='pnBell';bell.hidden=true;bell.setAttribute('aria-label','Mitteilungen');const count=el('span','0',bell);count.id='pnCount';const box=el('section',null,app);box.id='pnBox';box.hidden=true;const toast=el('div',null,app);toast.id='pnToast';toast.hidden=true;let links={},uid=null,channel=null,items=[],prefs={},seen=new Set(),ready=false,busy=false,unreadOnly=false,settings=false,timer,epoch=0;const kinds={calendar:'Termine',ticket:'Tickets',absence:'Abwesenheiten',personnel:'Personalakte',role:'Rollenänderungen',registration:'Registrierungen',popup:'Live-Popup',sound:'Benachrichtigungston'};const colors={calendar:'#fbbf24',ticket:'#60a5fa',absence:'#4ade80',personnel:'#c084fc',role:'#fb923c',system:'#7dd3fc'};function sound(){try{const a=new AudioContext(),o=a.createOscillator(),g=a.createGain();o.connect(g);g.connect(a.destination);o.frequency.value=660;g.gain.value=.04;o.start();o.stop(a.currentTime+.15);o.onended=()=>a.close()}catch{}}function popup(n){if(prefs.popup!==false){toast.textContent=n.title+' · '+n.body;toast.hidden=false;clearTimeout(timer);timer=setTimeout(()=>toast.hidden=true,5000)}if(prefs.sound===true)sound()}async function action(q){const {error}=await q;if(error){alert(error.message);return false}await refresh();return true}function render(){count.textContent=items.filter(n=>!n.read_at).length;box.replaceChildren();el('h3','Mitteilungen',box);btn(box,'Schließen',()=>box.hidden=true);btn(box,settings?'Mitteilungen':'Einstellungen',()=>{settings=!settings;render()});if(settings){for(const [k,t] of Object.entries(kinds)){const l=el('label',null,box),i=el('input',null,l);i.type='checkbox';i.checked=k==='sound'?prefs[k]===true:prefs[k]!==false;l.append(' '+t);i.onchange=async()=>{const next={...prefs,[k]:i.checked};const {error}=await db.from('mirage_notification_preferences').upsert({user_id:uid,prefs:next});if(error){alert(error.message);render()}else prefs=next}}el('p','Wichtige Systemmeldungen bleiben aktiv.',box);return}btn(box,unreadOnly?'Alle anzeigen':'Nur ungelesene',()=>{unreadOnly=!unreadOnly;render()});btn(box,'Alle gelesen',()=>action(db.from('mirage_personal_notifications').update({read_at:new Date().toISOString()}).eq('recipient',uid).is('read_at',null)));for(const n of items.filter(x=>!unreadOnly||!x.read_at)){const c=el('article',null,box);if(!n.read_at)c.className='unread';el('strong',n.title,c).style.color=colors[n.kind]||'#bae6fd';el('p',n.body,c);el('small',new Date(n.created_at).toLocaleString('de-DE'),c);btn(c,n.target?.startsWith('ticket:')?'Ticket öffnen & antworten':'Öffnen / gelesen',async()=>{if(await action(db.from('mirage_personal_notifications').update({read_at:new Date().toISOString()}).eq('id',n.id))&&n.target){box.hidden=true;if(n.target.startsWith('ticket:'))window.mirageOpenTicket(n.target.slice(7));else $(n.target)?.click()}});if(links[n.id])btn(c,'Ticket öffnen & antworten',()=>{box.hidden=true;window.mirageOpenTicket(links[n.id])});else if(n.kind==='system'&&accessLevel()>=1)btn(c,'In Ticket umwandeln',()=>{const dialog=document.createElement('dialog');dialog.style.cssText='background:#10263b;color:#eaf6ff;border:1px solid #4789af;border-radius:12px;padding:20px;max-width:90vw';document.body.append(dialog);el('h3','Mitteilung in Ticket umwandeln',dialog);el('p',n.title,dialog);el('p',n.body,dialog);el('label','Empfänger',dialog);const d=el('select',null,dialog);for(const [v,t] of [[2,'Team-Verwaltung'],[3,'Serverleitung'],[4,'Projektleitung'],[5,'Eigentümer']])el('option',t,d).value=v;el('label','Priorität',dialog);const pr=el('select',null,dialog);for(const t of ['Niedrig','Normal','Hoch','Dringend'])el('option',t,pr).value=t;pr.value='Normal';btn(dialog,'Abbrechen',()=>dialog.close());const send=btn(dialog,'Ticket erstellen & öffnen',async()=>{send.disabled=true;const {data,error}=await db.rpc('mirage_pn_convert',{p_id:n.id,p_destination:+d.value,p_priority:pr.value});if(error){alert(error.message);send.disabled=false;return}dialog.close();box.hidden=true;await refresh();window.mirageOpenTicket(data)});dialog.onclose=()=>dialog.remove();dialog.showModal()});btn(c,'Löschen',()=>action(db.from('mirage_personal_notifications').delete().eq('id',n.id)))}if(!items.length)el('p','Keine Mitteilungen',box)}async function refresh(){if(!uid||busy)return;busy=true;const e=epoch;try{const {data,error}=await db.from('mirage_personal_notifications').select('id,kind,title,body,read_at,created_at,target').eq('recipient',uid).order('created_at',{ascending:false}).limit(1000);if(e!==epoch)return;if(error){box.textContent='Mitteilungen: '+error.message;return}items=data||[];const lr=await db.from('mirage_pn_ticket_links').select('notification_id,ticket_id');if(e!==epoch)return;links=Object.fromEntries((lr.data||[]).map(x=>[x.notification_id,x.ticket_id]));for(const n of items){if(ready&&!seen.has(n.id)&&!n.read_at)popup(n);seen.add(n.id)}ready=true;render()}finally{busy=false}}async function sync(){const next=accessLevel()>=0&&app.style.display!=='none'?user?.id:null;bell.hidden=!next;if(next!==uid){epoch++;if(channel)db.removeChannel(channel);channel=null;uid=next;items=[];seen.clear();ready=false;prefs={};box.hidden=true;toast.hidden=true;render();if(uid){const e=epoch;const {data}=await db.from('mirage_notification_preferences').select('prefs').eq('user_id',uid).maybeSingle();if(e!==epoch)return;prefs=data?.prefs||{};await db.rpc('mirage_pn_cleanup');if(e!==epoch)return;channel=db.channel('pn-'+uid).on('postgres_changes',{event:'*',schema:'public',table:'mirage_personal_notifications',filter:'recipient=eq.'+uid},refresh).subscribe();await refresh()}}manageNav.hidden=accessLevel()<2;if(accessLevel()<2)closeManage()}const nav=$('mirageSidebar').querySelector('nav');const ownerPanel=el('section',null,app);const manageNav=btn(nav,'Benachrichtigungsverwaltung',()=>{if(accessLevel()<2)return;for(const id of ['mirageCalendarContent','mirageProtocolCenter','adminPanel','logsPanel','systemPanel','mirageHR','mirageTickets'])if($(id))$(id).style.display='none';for(const n of nav.querySelectorAll('button'))n.removeAttribute('aria-current');manageNav.setAttribute('aria-current','page');ownerPanel.hidden=false;ownerPanel.style.display='block'});manageNav.id='pnManageNav';manageNav.hidden=true;manageNav.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 9h5l11-5v16L8 15H3z M6 15l2 6h4l-2-6"/></svg><span>Benachrichtigungsverwaltung</span>';function closeManage(){ownerPanel.hidden=true;ownerPanel.style.display='none';manageNav.removeAttribute('aria-current')}nav.addEventListener('click',e=>{const b=e.target.closest('button');if(b&&b!==manageNav)closeManage()},true);ownerPanel.id='pnOwner';ownerPanel.className='panel mirage-system-card';ownerPanel.hidden=true;el('h2','Benachrichtigungsverwaltung',ownerPanel);const dest=el('select',null,ownerPanel);for(const [v,t] of [['all','Alle'],['zuschauer','Zuschauer'],['administrator','Administrator'],['team_verwaltung','Team-Verwaltung'],['serverleitung','Serverleitung'],['projektleitung','Projektleitung'],['owner','Eigentümer'],['individual','Einzelner Benutzer']])el('option',t,dest).value=v;const person=el('select',null,ownerPanel);person.hidden=true;person.style.display='none';dest.onchange=async()=>{person.hidden=dest.value!=='individual';person.style.display=person.hidden?'none':'';if(!person.hidden){const {data,error}=await db.rpc('mirage_admin_list_users');person.replaceChildren();if(error){alert(error.message);return}for(const r of data||[])el('option',r.alias||r.user_id,person).value=r.user_id}};const title=el('input',null,ownerPanel);title.placeholder='Betreff';title.maxLength=150;const body=el('textarea',null,ownerPanel);body.placeholder='Nachricht';body.maxLength=2000;btn(ownerPanel,'Systemmeldung senden',async()=>{if(accessLevel()<2||!title.value.trim()||!body.value.trim()||(dest.value==='individual'&&!person.value)||!confirm('Systemmeldung versenden?'))return;const {error}=await db.rpc('mirage_pn_send',{p_target:dest.value==='individual'?person.value:dest.value,p_title:title.value,p_body:body.value});if(error)alert(error.message);else{title.value='';body.value='';alert('Systemmeldung versendet.')}});setInterval(()=>sync().catch(console.error),1000);async function pollNotifications(){if(!mirageAppVisible()||!uid||busy)return;if(!box.hidden){await refresh();return}const id=uid,e=epoch;const {count:unread,error}=await db.from('mirage_personal_notifications').select('id',{count:'exact',head:true}).eq('recipient',id).is('read_at',null);if(!error&&e===epoch&&uid===id&&unread!==items.filter(n=>!n.read_at).length)await refresh()}setInterval(()=>pollNotifications().catch(console.error),120000);
 })();
 </script>
 
@@ -5410,7 +5428,7 @@ const defs=[['team','Teammitglieder','#60a5fa','mirageDashboardBtn'],['online','
 let values={},track,lines,stamp;
 function build(){panel.replaceChildren(managementStats);el('h1','Management-Dashboard',panel);el('p','MIRAGE · MANAGEMENT CENTER',panel);panel.append(managementStats);const grid=el('div',null,panel);grid.className='mg-grid';values={};for(const [key,label,color,target] of defs){const c=el('button',null,grid);c.type='button';c.className='mg-card';c.style.setProperty('--mg-color',color);values[key]=el('strong','–',c);el('span',label,c);c.onclick=()=>$(target)?.click()}el('h2','Live-Teamstatus',panel).style.marginTop='24px';track=el('div',null,panel);track.className='mg-track';lines=el('div',null,panel);el('h2','Handlungsbedarf',panel).style.marginTop='24px';for(const [key,label,target] of [['tickets','Offene Tickets bearbeiten','ticketNav'],['pending','Abwesenheitsanträge prüfen','hrAbs'],['events','Anstehende Termine ansehen','mirageTabCalendar']]){const c=el('button',label+' →',panel);c.style.margin='4px';c.onclick=()=>$(target)?.click()}stamp=el('p','Kennzahlen werden geladen …',panel);const refresh=el('button','Aktualisieren',panel);refresh.onclick=update}
 async function update(){if(!active||!allowed()||busy)return;busy=true;const v=version,uid=user.id;try{const results=await Promise.allSettled([db.rpc('mirage_access_level'),db.from('mirage_tickets').select('status',{count:'exact',head:true}).not('status','in','("Geschlossen","Abgelehnt")'),db.from('mirage_tickets').select('status',{count:'exact',head:true}).in('status',['Geschlossen','Abgelehnt']),db.from('mirage_absences').select('status',{count:'exact',head:true}).eq('status','pending'),db.rpc('mirage_absence_public')]);if(v!==version||!active||!allowed()||user.id!==uid)return;const r=results.map(x=>x.status==='fulfilled'&&!x.value.error?x.value:null);if(!r[0]||r[0].data<2){close();return}const now=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date()).replace(' ','T');const members=roster.filter(x=>!activeBan(bannedTeam.get(x.user_id)));const away=new Set((r[4]?.data||[]).filter(x=>x.starts<=now.slice(0,10)&&x.ends>=now.slice(0,10)).map(x=>x.user_id));const counts=[0,0,0,0];for(const m of members){const s=statusFor(m.user_id);counts[away.has(m.user_id)?3:s==='online'?0:s==='away'?1:2]++}values.team.textContent=members.length;values.online.textContent=members.filter(m=>statusFor(m.user_id)==='online').length;values.tickets.textContent=r[1]?.count??'–';values.archive.textContent=r[2]?.count??'–';values.pending.textContent=r[3]?.count??'–';values.events.textContent=events.filter(e=>e.date+'T'+e.start>=now).length;track.replaceChildren();lines.replaceChildren();['Online','Inaktiv','Offline','Genehmigte Abwesenheit'].forEach((label,i)=>{const color=['#4ade80','#fbbf24','#f87171','#60a5fa'][i];const seg=el('div',null,track);seg.style.cssText='background:'+color+';width:'+(members.length?counts[i]/members.length*100:0)+'%';const row=el('div',null,lines);row.className='mg-line';row.style.setProperty('--mg-color',color);el('span',label,row);el('b',r[4]?counts[i]:'–',row)});stamp.textContent='Aktualisiert: '+new Date().toLocaleTimeString('de-DE')+(r.slice(1).some(x=>!x)?' · Einzelne Daten nicht verfügbar':'')+' · Nur zugängliche Datensätze'}catch(e){if(v===version&&stamp)stamp.textContent='Aktualisierung fehlgeschlagen.'}finally{busy=false}}
-b.onclick=()=>{if(!allowed())return;active=true;version++;for(const id of ['mirageCalendarContent','mirageProtocolCenter','adminPanel','logsPanel','systemPanel','mirageHR','mirageTickets','pnOwner'])if($(id))$(id).style.display='none';for(const x of nav.querySelectorAll('button'))x.removeAttribute('aria-current');b.setAttribute('aria-current','page');panel.hidden=false;build();update()};setInterval(sync,1000);setInterval(update,30000);sync();
+b.onclick=()=>{if(!allowed())return;active=true;version++;for(const id of ['mirageCalendarContent','mirageProtocolCenter','adminPanel','logsPanel','systemPanel','mirageHR','mirageTickets','pnOwner'])if($(id))$(id).style.display='none';for(const x of nav.querySelectorAll('button'))x.removeAttribute('aria-current');b.setAttribute('aria-current','page');panel.hidden=false;build();update()};setInterval(sync,1000);setInterval(()=>{if(mirageAppVisible())update()},120000);sync();
 })();
 </script>
 
@@ -5442,7 +5460,7 @@ async function ownEntries(n){const v=epoch,id=uid;try{const {data,error}=await d
 async function saveTheme(t){if(!allowed()||busy)return;busy=true;const id=uid;try{const {error}=await db.from('mirage_profile_preferences').upsert({user_id:id,avatar_theme:t});if(error)throw error;if(uid!==id)return;theme=t;paint(headerAvatar);if(active){paint(heroAvatar);draw();notice.textContent='Avatar gespeichert.'}}catch(e){if(active&&uid===id)notice.textContent='Speichern fehlgeschlagen: '+e.message}finally{busy=false}}
 async function refresh(){if(!active||!allowed())return;const v=epoch,id=uid;const [r,t]=await Promise.allSettled([db.from('mirage_event_rsvps').select('event_id').eq('user_id',id).eq('response','yes'),accessLevel()>=1?db.from('mirage_tickets').select('id',{count:'exact',head:true}).eq('creator',id):Promise.resolve({count:null})]);if(v!==epoch||uid!==id||!active||!allowed())return;const a=r.status==='fulfilled'&&!r.value.error?r.value.data:null;const now=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Berlin',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date()).replace(' ','T');const ids=new Set((a||[]).map(x=>String(x.event_id)));stats={days:user.created_at?Math.max(0,Math.floor((Date.now()-new Date(user.created_at))/86400000)):null,rsvp:a?ids.size:null,upcoming:a?events.filter(e=>ids.has(String(e.id))&&e.date+'T'+e.start>=now).length:null,tickets:t.status==='fulfilled'&&!t.value.error?t.value.count:null};updateStats()}
 async function sync(){const id=allowed()?user.id:null;b.hidden=!id;headerAvatar.hidden=!id;if(id!==uid){close();uid=id;theme='Orbit';stats={};if(id){headerAvatar.textContent=initials();paint(headerAvatar);try{const {data,error}=await db.from('mirage_profile_preferences').select('avatar_theme').eq('user_id',id).maybeSingle();if(!error&&uid===id&&colors[data?.avatar_theme]){theme=data.avatar_theme;paint(headerAvatar);if(active){paint(heroAvatar);draw()}}}catch{}}}if(id){if(!headerAvatar.querySelector('.ma-art'))headerAvatar.textContent=initials();if(active)updateStats()}}
-setInterval(sync,500);setInterval(refresh,30000);sync();
+setInterval(sync,500);setInterval(()=>{if(mirageAppVisible())refresh()},120000);sync();
 })();
 </script>
 <style id="mirage-profile-hero-upgrade">
@@ -5476,10 +5494,10 @@ setInterval(sync,500);setInterval(refresh,30000);sync();
 function hash(s){let h=2166136261;for(const c of String(s)){h=Math.imul(h^c.charCodeAt(0),16777619)}return h>>>0}
 function decorate(n,id,name,preview){if(!n||!id)return;const seed=preview??seeds.get(id)??hash(id);const k=seed%6;const label=String(name||'Mitglied');const own=id===user?.id?owner:(multiMap.get(id)||[]).includes('eigentuemer');const photo=window.miragePhotoURL?.(id)||'';const key=[id,label,seed,own,photo].join('|');if(n.dataset.maKey===key&&n.querySelector('.ma-art'))return;n.dataset.maKey=key;n.classList.add('ma-studio');n.style.setProperty('--ma-color',palette[k]);n.style.setProperty('--mp-color',palette[k]);n.style.setProperty('--ma-hue',[0,65,125,190,245,310][k]+'deg');n.style.setProperty('--ma-zoom',String(1+(Math.floor(seed/6)%3)*.035));n.style.setProperty('--ma-size',Math.min(23,110/Math.max(4,label.length))+'cqw');n.setAttribute('aria-label',label);for(const x of [...n.childNodes])if(x.nodeType===3||x.classList?.contains('ma-art'))x.remove();const art=document.createElement('span');art.className='ma-art';const text=document.createElement('span');text.className='ma-name';text.textContent=label;art.append(text);if(photo){art.classList.add('ma-photo');const img=document.createElement('img');img.src=photo;img.alt='';img.onerror=()=>{img.remove();art.classList.remove('ma-photo')};art.prepend(img)}if(own){const c=document.createElement('span');c.className='ma-crown';c.textContent='♛';art.append(c)}n.prepend(art)}
 window.mirageStudioPaint=decorate;
-function scan(){if(accessLevel()<0||$('calendarApp').style.display==='none')return;for(const n of document.querySelectorAll('[data-ma-id]'))decorate(n,n.dataset.maId,n.dataset.maName);decorate($('mpHeaderAvatar'),user.id,alias);decorate(document.querySelector('#mirageProfile .mp-hero .avatar'),user.id,alias);}
+function scan(){if(accessLevel()<0||$('calendarApp').style.display==='none')return;for(const n of document.querySelectorAll('[data-ma-id]'))if(n.getClientRects().length)decorate(n,n.dataset.maId,n.dataset.maName);decorate($('mpHeaderAvatar'),user.id,alias);decorate(document.querySelector('#mirageProfile .mp-hero .avatar'),user.id,alias);}
 async function load(){const id=accessLevel()>=0?user.id:null;if(id!==session){session=id;seeds.clear()}if(!id||loading)return;loading=true;try{const {data,error}=await db.from('mirage_avatar_designs').select('user_id,seed');if(!error&&session===id&&user?.id===id){seeds.clear();for(const r of data||[])seeds.set(r.user_id,r.seed);scan()}}finally{loading=false}}
 window.mirageStudioRandom=async function(button){if(accessLevel()<0)return;const id=user.id;button.disabled=true;const msg=button.nextElementSibling;try{const seed=crypto.getRandomValues(new Uint32Array(1))[0]&2147483647;const {error}=await db.from('mirage_avatar_designs').upsert({user_id:id,seed});if(error)throw error;if(user?.id!==id||accessLevel()<0)return;seeds.set(id,seed);scan();msg.textContent='Profilbild gespeichert.'}catch(e){msg.textContent='Speichern fehlgeschlagen: '+e.message}finally{button.disabled=false}};
-setInterval(scan,550);setInterval(load,30000);setInterval(()=>{if((accessLevel()>=0?user.id:null)!==session)load()},1000);
+setInterval(()=>{if(mirageForeground())scan()},1000);setInterval(()=>{if(mirageAppVisible())load()},300000);setInterval(()=>{if((accessLevel()>=0?user.id:null)!==session)load()},1000);
 })();
 </script>
 <style id="mirage-org-css">
@@ -5498,18 +5516,54 @@ b.onclick=()=>{if(!allowed())return;close();uid=user.id;for(const id of ['mirage
 </style>
 <script id="mirage-photo-js">
 (()=>{
-const bucket='mirage-profile-photos';let account=null,urls=new Map(),busy=false,epoch=0;
-const allowed=()=>accessLevel()>=0&&$('calendarApp').style.display!=='none';
-window.miragePhotoURL=id=>allowed()&&account===user.id?urls.get(id):null;
-async function refresh(){const id=allowed()?user.id:null;if(id!==account){account=id;urls.clear();epoch++}if(!id||busy)return;busy=true;const v=epoch;try{const {data,error}=await db.storage.from(bucket).list('',{limit:1000});if(error)throw error;const files=(data||[]).filter(f=>/^[0-9a-f-]{36}\.(webp|gif)$/.test(f.name));const next=new Map();for(let i=0;i<files.length;i+=100){const part=files.slice(i,i+100);const result=await db.storage.from(bucket).createSignedUrls(part.map(f=>f.name),300);if(result.error)throw result.error;for(const f of result.data||[])if(f.signedUrl)next.set(f.path.split('.')[0],f.signedUrl)}if(v===epoch&&allowed()&&user.id===id)urls=next}catch(e){console.warn('Profilbilder:',e)}finally{busy=false}}
+ const bucket='mirage-profile-photos';let account=null,busy=false,epoch=0,refreshAgain=false;
+ const files=new Map(),urls=new Map(),pending=new Map(),retries=new Map();
+ const allowed=()=>accessLevel()>=0&&$('calendarApp').style.display!=='none';
+ function invalidate(id){const url=urls.get(id);if(url)URL.revokeObjectURL(url);urls.delete(id);pending.delete(id);retries.delete(id);files.delete(id)}
+ function clearPhotos(){for(const url of urls.values())URL.revokeObjectURL(url);urls.clear();files.clear();pending.clear();retries.clear()}
+ async function loadPhoto(id,entry){
+  if(pending.has(id)||Date.now()<(retries.get(id)||0))return;
+  const v=epoch,token={};pending.set(id,token);
+  try{
+   const {data,error}=await db.storage.from(bucket).download(entry.name);
+   if(error)throw error;
+   if(!(data instanceof Blob)||data.size>5242880)throw Error('Profilbild ungültig');
+   if(v===epoch&&allowed()&&account===user.id&&files.get(id)===entry&&pending.get(id)===token){
+     const old=urls.get(id);if(old)URL.revokeObjectURL(old);urls.set(id,URL.createObjectURL(data));retries.delete(id);
+   }
+  }catch(e){if(v===epoch&&pending.get(id)===token)retries.set(id,Date.now()+120000)}
+  finally{if(pending.get(id)===token)pending.delete(id)}
+ }
+ window.miragePhotoURL=id=>{
+  if(!allowed()||account!==user.id)return null;
+  const current=urls.get(id);if(current)return current;
+  const entry=files.get(id);if(entry&&mirageForeground())loadPhoto(id,entry);
+  return null;
+ };
+ async function refresh(force=false){
+  const id=allowed()?user.id:null;
+  if(id!==account){account=id;epoch++;busy=false;refreshAgain=false;clearPhotos()}
+  if(!id||(!force&&!mirageForeground()))return;
+  if(busy){if(force)refreshAgain=true;return}
+  busy=true;const v=epoch;
+  try{
+   const {data,error}=await db.storage.from(bucket).list('',{limit:1000});if(error)throw error;
+   if(v!==epoch||!allowed()||user.id!==id)return;
+   const next=new Map();
+   for(const f of data||[]){if(!/^[0-9a-f-]{36}\.(webp|gif)$/.test(f.name))continue;const key=f.name.split('.')[0];const fingerprint=JSON.stringify([f.name,f.id,f.updated_at,f.metadata?.eTag,f.metadata?.size]);next.set(key,{name:f.name,fingerprint})}
+   for(const key of files.keys())if(!next.has(key))invalidate(key);
+   for(const [key,entry] of next){if(files.get(key)?.fingerprint!==entry.fingerprint){invalidate(key);files.set(key,entry)}}
+  }catch(e){console.warn('Profilbilder:',e.message||e)}finally{if(v===epoch){busy=false;if(refreshAgain){refreshAgain=false;refresh(true)}}}
+ }
+
 const el=(tag,parent,text)=>{const n=document.createElement(tag);if(text)n.textContent=text;parent.append(n);return n};
 window.miragePhotoControls=parent=>{const box=el('section',parent);box.className='mp-photo-controls';el('h3',box,'Eigenes Profilbild');el('p',box,'JPG, PNG, WEBP oder GIF · maximal 5 MB. GIFs bleiben animiert; statische Bilder werden quadratisch zugeschnitten.');const input=el('input',box);input.type='file';input.accept='image/jpeg,image/png,image/webp,image/gif';const img=el('img',box);img.className='mp-photo-preview';img.hidden=true;img.alt='Bildvorschau';const sliders=[];for(const [label,min,max,val] of [['Zoom',1,3,1],['Horizontal',0,100,50],['Vertikal',0,100,50]]){const l=el('label',box,label);const x=el('input',l);x.type='range';x.min=min;x.max=max;x.step=label==='Zoom'?0.05:1;x.value=val;x.disabled=true;sliders.push(x)}const canvas=document.createElement('canvas');canvas.width=canvas.height=512;let file=null,source=null,objectURL=null,token=0;const msg=el('p',box);msg.setAttribute('role','status');const save=el('button',box,'Profilbild speichern');save.type='button';save.disabled=true;const reset=el('button',box,'Automatisches Profilbild wiederherstellen');reset.type='button';const ownerInput=owner?el('input',box):null;if(ownerInput){ownerInput.placeholder='Alias des Mitglieds (exakt)';const mod=el('button',box,'Profilbild des Mitglieds entfernen');mod.type='button';mod.onclick=async()=>{const name=ownerInput.value.trim();const matches=roster.filter(r=>r.alias===name);if(matches.length!==1){msg.textContent='Alias nicht eindeutig oder nicht gefunden.';return}if(!confirm('Profilbild entfernen?'))return;await remove(matches[0].user_id)}}
 function draw(){if(!source||!file||file.type==='image/gif')return;const z=+sliders[0].value;const side=Math.min(source.naturalWidth,source.naturalHeight)/z;const x=(source.naturalWidth-side)*+sliders[1].value/100,y=(source.naturalHeight-side)*+sliders[2].value/100;canvas.getContext('2d').clearRect(0,0,512,512);canvas.getContext('2d').drawImage(source,x,y,side,side,0,0,512,512);img.src=canvas.toDataURL('image/webp',.88)}sliders.forEach(x=>x.oninput=draw);
 input.onchange=async()=>{const t=++token;save.disabled=true;file=null;source=null;img.hidden=true;if(objectURL)URL.revokeObjectURL(objectURL);const f=input.files[0];if(!f)return;if(f.size>5242880||!['image/jpeg','image/png','image/webp','image/gif'].includes(f.type)){msg.textContent='Ungültiges Bild oder größer als 5 MB.';return}try{objectURL=URL.createObjectURL(f);const a=new Image();a.src=objectURL;await a.decode();if(t!==token)return;if(a.naturalWidth*a.naturalHeight>40000000)throw Error('Bildauflösung zu groß.');file=f;source=a;img.hidden=false;sliders.forEach(x=>x.disabled=f.type==='image/gif');if(f.type==='image/gif'){img.src=objectURL;msg.textContent='GIF wird unverändert gespeichert.'}else{draw();msg.textContent='Bildausschnitt anpassen und speichern.'}save.disabled=false}catch(e){msg.textContent=e.message}};
-async function remove(id){if(!allowed())return;try{const r=await db.storage.from(bucket).remove([id+'.webp',id+'.gif']);if(r.error)throw r.error;urls.delete(id);await refresh();msg.textContent='Automatisches Profilbild wiederhergestellt.'}catch(e){msg.textContent=e.message}}
-reset.onclick=()=>{if(allowed())remove(user.id)};save.onclick=async()=>{if(!allowed()||!file)return;const id=user.id,f=file;save.disabled=true;reset.disabled=true;try{const gif=f.type==='image/gif';const blob=gif?f:await new Promise(r=>canvas.toBlob(r,'image/webp',.88));if(!blob||(!gif&&blob.type!=='image/webp'))throw Error('WebP-Konvertierung nicht verfügbar.');if(!allowed()||user.id!==id)return;const ext=gif?'gif':'webp';const result=await db.storage.from(bucket).upload(id+'.'+ext,blob,{upsert:true,contentType:blob.type,cacheControl:'60'});if(result.error)throw result.error;const old=await db.storage.from(bucket).remove([id+'.'+(gif?'webp':'gif')]);if(old.error)throw old.error;await refresh();msg.textContent='Profilbild gespeichert.'}catch(e){msg.textContent=e.message}finally{save.disabled=false;reset.disabled=false}};
+async function remove(id){if(!allowed())return;try{const r=await db.storage.from(bucket).remove([id+'.webp',id+'.gif']);if(r.error)throw r.error;invalidate(id);await refresh(true);msg.textContent='Automatisches Profilbild wiederhergestellt.'}catch(e){msg.textContent=e.message}}
+reset.onclick=()=>{if(allowed())remove(user.id)};save.onclick=async()=>{if(!allowed()||!file)return;const id=user.id,f=file;save.disabled=true;reset.disabled=true;try{const gif=f.type==='image/gif';const blob=gif?f:await new Promise(r=>canvas.toBlob(r,'image/webp',.88));if(!blob||(!gif&&blob.type!=='image/webp'))throw Error('WebP-Konvertierung nicht verfügbar.');if(!allowed()||user.id!==id)return;const ext=gif?'gif':'webp';const result=await db.storage.from(bucket).upload(id+'.'+ext,blob,{upsert:true,contentType:blob.type,cacheControl:'60'});if(result.error)throw result.error;const old=await db.storage.from(bucket).remove([id+'.'+(gif?'webp':'gif')]);if(old.error)throw old.error;invalidate(id);await refresh(true);msg.textContent='Profilbild gespeichert.'}catch(e){msg.textContent=e.message}finally{save.disabled=false;reset.disabled=false}};
 const observer=new MutationObserver(()=>{if(!box.isConnected){if(objectURL)URL.revokeObjectURL(objectURL);observer.disconnect()}});observer.observe(parent,{childList:true,subtree:true});};
-setInterval(refresh,60000);setInterval(()=>{if((allowed()?user.id:null)!==account)refresh()},1000);refresh();
+setInterval(()=>{if(mirageAppVisible())refresh()},300000);setInterval(()=>{if((allowed()?user.id:null)!==account)refresh()},1000);document.addEventListener('visibilitychange',()=>{if(mirageAppVisible())refresh()});refresh();
 })();
 </script>
 <style id="mirage-stats-css">
@@ -5807,8 +5861,8 @@ function apply(){app.style.setProperty('--exp-accent',colors[prefs.theme]);app.c
 }
 async function save(next=prefs,newBanner=null,change=false){const id=uid;if(!id||!permitted())throw Error('Nicht angemeldet');if(!loaded)throw Error('Einstellungen werden noch geladen. Bitte erneut versuchen.');const normalized=normalize(next);await rpc('mirage_exp_save',{p_settings:normalized,p_banner:newBanner,p_change_banner:change});if(uid!==id)return;prefs=normalized;if(change)banner=newBanner;apply()}
 async function sync(){const id=permitted()?user.id:null;if(id!==uid){uid=id;prefs=defaults();banner=null;loaded=false;feedBody.replaceChildren();apply();if(id){try{const d=await rpc('mirage_exp_preferences');if(uid!==id)return;prefs=normalize(d.settings);banner=d.banner||null;loaded=true;apply();refreshFeed()}catch(e){if(uid===id){loaded=true;feedBody.textContent='Aktivitätsfeed nicht verfügbar.'}}}}}
-async function refreshFeed(){if(!uid||!permitted())return;const id=uid;try{const list=await rpc('mirage_exp_feed');if(id!==uid||!permitted())return;feedBody.replaceChildren();for(const x of (list||[]).slice(0,5)){const line=el('div',(x.alias||'Mitglied')+' · '+({INSERT:'Termin erstellt',UPDATE:'Termin bearbeitet',DELETE:'Termin gelöscht','event.created':'Termin erstellt','event.updated':'Termin bearbeitet','event.deleted':'Termin gelöscht'}[x.action]||'Kalenderaktion'),feedBody);line.className='exp-feed-line';el('small',fmt(x.at),line).className='exp-muted'}if(!feedBody.children.length)el('p','Keine dokumentierten Kalenderaktivitäten.',feedBody)}catch(e){if(id===uid)feedBody.textContent='Aktivitätsfeed nicht verfügbar.'}}
-setInterval(sync,600);setInterval(refreshFeed,30000);
+async function refreshFeed(){if(!uid||!permitted(2)||!mirageForeground()||$('mirageManagement').hidden||feed.hidden)return;const id=uid;try{const list=await rpc('mirage_exp_feed');if(id!==uid||!permitted())return;feedBody.replaceChildren();for(const x of (list||[]).slice(0,5)){const line=el('div',(x.alias||'Mitglied')+' · '+({INSERT:'Termin erstellt',UPDATE:'Termin bearbeitet',DELETE:'Termin gelöscht','event.created':'Termin erstellt','event.updated':'Termin bearbeitet','event.deleted':'Termin gelöscht'}[x.action]||'Kalenderaktion'),feedBody);line.className='exp-feed-line';el('small',fmt(x.at),line).className='exp-muted'}if(!feedBody.children.length)el('p','Keine dokumentierten Kalenderaktivitäten.',feedBody)}catch(e){if(id===uid)feedBody.textContent='Aktivitätsfeed nicht verfügbar.'}}
+setInterval(sync,600);setInterval(refreshFeed,120000);$('mirageManagementBtn').addEventListener('click',()=>setTimeout(refreshFeed,0));
 setInterval(()=>{if(permitted())noticesValue.textContent=$('pnCount')?.textContent||'0'},800);
 window.mirageExpSettings=parent=>{
  const c=card(parent,'Designcenter & Dashboard');const status=el('p','',c);const draft=normalize(prefs);
@@ -5854,7 +5908,7 @@ window.mirageExpSettings=parent=>{
   const key=JSON.stringify([user.id,alias,accessLevel()]);
   if(key!==titaniumKey){titaniumKey=key;titaniumVersion++;titaniumPending=false;titaniumLast=0;titaniumData=null;titaniumMessage('Lade deinen Teamausweis …')}
   titaniumDashboard.hidden=false;
-  if(titaniumPending||Date.now()-titaniumLast<30000)return;
+  if(titaniumPending||!mirageForeground()||Date.now()-titaniumLast<180000)return;
   titaniumPending=true;titaniumLast=Date.now();const version=titaniumVersion;
   try{const x=await rpc('mirage_exp_my_card');if(version!==titaniumVersion||!titaniumVisible()||key!==JSON.stringify([user.id,alias,accessLevel()]))return;if(!x||typeof x!=='object')throw Error('Keine Ausweisdaten vorhanden.');const serialized=JSON.stringify(x);if(serialized!==titaniumData){titaniumDraw(x);titaniumData=serialized}}
   catch(e){if(version===titaniumVersion&&titaniumVisible()&&key===JSON.stringify([user.id,alias,accessLevel()])){titaniumData=null;titaniumMessage('Teamausweis momentan nicht verfügbar. Er wird automatisch erneut geladen.')}}
@@ -5917,6 +5971,3 @@ setInterval(()=>{moveBtn.hidden=!permitted();if(moveUser&&(!permitted()||user?.i
 </style>
 </body>
 </html>
-
-
-
